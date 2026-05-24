@@ -1,0 +1,407 @@
+import pytest
+from unittest.mock import Mock, patch
+
+from django.urls import reverse
+from rest_framework.test import APIClient
+
+from apps.content.models import Content
+from apps.content.tests.factories import create_content
+from apps.pipelines.models import ContentPipelineEvent
+from apps.scripts.tests.fixtures import build_valid_manual_conversation_payload
+
+
+@pytest.fixture
+def api_client():
+    return APIClient()
+
+
+def make_mock_task(task_id="test-task-id"):
+    task = Mock()
+    task.id = task_id
+    return task
+
+
+@pytest.mark.django_db
+def test_content_list_returns_contents(api_client):
+    create_content(title="First Content")
+    create_content(title="Second Content")
+
+    response = api_client.get(reverse("content-list"))
+
+    assert response.status_code == 200
+    assert len(response.data) == 2
+
+
+@pytest.mark.django_db
+def test_content_detail_returns_content(api_client):
+    content = create_content(title="Detail Test")
+
+    response = api_client.get(
+        reverse("content-detail", kwargs={"content_id": content.id})
+    )
+
+    assert response.status_code == 200
+    assert response.data["id"] == content.id
+    assert response.data["title"] == "Detail Test"
+
+
+@pytest.mark.django_db
+def test_content_status_returns_content_status(api_client):
+    content = create_content(status="pending")
+
+    response = api_client.get(
+        reverse("content-status", kwargs={"content_id": content.id})
+    )
+
+    assert response.status_code == 200
+    assert response.data["status"] == "pending"
+
+
+@pytest.mark.django_db
+def test_content_create_manual_conversation_sets_waiting_status(api_client):
+    payload = {
+        "title": "Manual Content",
+        "topic": "Daily English",
+        "language": "english",
+        "pipeline_type": "manual_conversation",
+        "start_pipeline": False,
+    }
+
+    response = api_client.post(
+        reverse("content-create"),
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+
+    content = Content.objects.get(id=response.data["content"]["id"])
+
+    assert content.pipeline_type == "manual_conversation"
+    assert content.status == "waiting_manual_conversation"
+    assert response.data["task_id"] is None
+
+    assert ContentPipelineEvent.objects.filter(
+        content=content,
+        status="waiting_manual_conversation",
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_content_create_full_auto_starts_pipeline(api_client):
+    mocked_task = make_mock_task()
+
+    payload = {
+        "title": "Full Auto Content",
+        "topic": "Daily English",
+        "language": "english",
+        "pipeline_type": "full_auto",
+        "start_pipeline": True,
+    }
+
+    with patch(
+        "apps.content.services.content_creation_service.run_content_pipeline",
+        return_value=mocked_task,
+    ) as mock_run_pipeline:
+        response = api_client.post(
+            reverse("content-create"),
+            payload,
+            format="json",
+        )
+
+    assert response.status_code == 201, response.data
+
+    content = Content.objects.get(id=response.data["content"]["id"])
+
+    assert response.data["task_id"] == "test-task-id"
+    mock_run_pipeline.assert_called_once_with(content.id)
+
+
+@pytest.mark.django_db
+def test_content_generate_script_rejects_manual_conversation_content(api_client):
+    content = create_content(pipeline_type="manual_conversation")
+
+    response = api_client.post(
+        reverse("content-generate-script", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "manual_conversation pipeline" in response.data["detail"]
+
+
+@pytest.mark.django_db
+def test_content_generate_script_runs_dialogue_service(api_client):
+    content = create_content(pipeline_type="full_auto")
+
+    mocked_result = {
+        "scene": "Podcast studio",
+        "dialogue": [{"speaker": "Olivia", "text": "Hello"}],
+        "vocabulary": [{"word": "hello"}],
+        "grammar_notes": [{"title": "Greeting"}],
+        "useful_expressions": [{"expression": "How are you?"}],
+    }
+
+    with patch(
+        "apps.content.views.DialogueService.generate",
+        return_value=mocked_result,
+    ) as mock_generate:
+        response = api_client.post(
+            reverse("content-generate-script", kwargs={"content_id": content.id}),
+            {},
+            format="json",
+        )
+
+    assert response.status_code == 200
+    assert response.data["result"]["scene"] == "Podcast studio"
+    assert response.data["result"]["dialogue_item_count"] == 1
+    assert response.data["result"]["vocabulary_count"] == 1
+
+    mock_generate.assert_called_once_with(content)
+
+
+@pytest.mark.django_db
+def test_content_start_pipeline_rejects_manual_conversation_content(api_client):
+    content = create_content(pipeline_type="manual_conversation")
+
+    response = api_client.post(
+        reverse("content-start-pipeline", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "Use /manual-conversation/start-pipeline/ endpoint" in response.data["detail"]
+
+
+@pytest.mark.django_db
+def test_content_start_pipeline_runs_task(api_client):
+    content = create_content(pipeline_type="full_auto")
+    mocked_task = make_mock_task()
+
+    with patch(
+        "apps.content.views.run_content_pipeline",
+        return_value=mocked_task,
+    ) as mock_run_pipeline:
+        response = api_client.post(
+            reverse("content-start-pipeline", kwargs={"content_id": content.id}),
+            {},
+            format="json",
+        )
+
+    assert response.status_code == 202
+    assert response.data["content_id"] == content.id
+    assert response.data["task_id"] == "test-task-id"
+
+    mock_run_pipeline.assert_called_once_with(content.id)
+
+
+@pytest.mark.django_db
+def test_manual_conversation_submit_rejects_non_manual_content(api_client):
+    content = create_content(pipeline_type="full_auto")
+    payload = build_valid_manual_conversation_payload()
+
+    response = api_client.post(
+        reverse("manual-conversation-submit", kwargs={"content_id": content.id}),
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == (
+        "This content is not configured for manual_conversation pipeline."
+    )
+
+
+@pytest.mark.django_db
+def test_manual_conversation_submit_queues_task(api_client):
+    content = create_content(pipeline_type="manual_conversation")
+    payload = build_valid_manual_conversation_payload()
+    mocked_task = make_mock_task()
+
+    with patch(
+        "apps.content.views.apply_manual_conversation.delay",
+        return_value=mocked_task,
+    ) as mock_delay:
+        response = api_client.post(
+            reverse("manual-conversation-submit", kwargs={"content_id": content.id}),
+            payload,
+            format="json",
+        )
+
+    assert response.status_code == 202
+    assert response.data["content_id"] == content.id
+    assert response.data["task_id"] == "test-task-id"
+    assert response.data["message"] == "Manual conversation submitted for validation."
+
+    mock_delay.assert_called_once_with(content.id, payload)
+
+
+@pytest.mark.django_db
+def test_manual_conversation_start_pipeline_rejects_non_manual_content(api_client):
+    content = create_content(pipeline_type="full_auto")
+
+    response = api_client.post(
+        reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == (
+        "This content is not configured for manual_conversation pipeline."
+    )
+
+
+@pytest.mark.django_db
+def test_manual_conversation_start_pipeline_requires_dialogue(api_client):
+    content = create_content(
+        pipeline_type="manual_conversation",
+        scene="Podcast studio",
+        dialogue=None,
+    )
+
+    response = api_client.post(
+        reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == (
+        "Manual conversation is missing. "
+        "Submit manual conversation before starting pipeline."
+    )
+
+
+@pytest.mark.django_db
+def test_manual_conversation_start_pipeline_requires_scene(api_client):
+    payload = build_valid_manual_conversation_payload()
+
+    content = create_content(
+        pipeline_type="manual_conversation",
+        scene=None,
+        dialogue=payload["dialogue"],
+    )
+
+    response = api_client.post(
+        reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == (
+        "Scene is missing. Submit manual conversation before starting pipeline."
+    )
+
+
+@pytest.mark.django_db
+def test_manual_conversation_start_pipeline_runs_task(api_client):
+    payload = build_valid_manual_conversation_payload()
+
+    content = create_content(
+        pipeline_type="manual_conversation",
+        scene=payload["scene"],
+        dialogue=payload["dialogue"],
+    )
+
+    mocked_task = make_mock_task()
+
+    with patch(
+        "apps.content.views.run_manual_conversation_pipeline",
+        return_value=mocked_task,
+    ) as mock_run_pipeline:
+        response = api_client.post(
+            reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
+            {},
+            format="json",
+        )
+
+    assert response.status_code == 202
+    assert response.data["content_id"] == content.id
+    assert response.data["task_id"] == "test-task-id"
+    assert response.data["message"] == "Manual conversation media pipeline started."
+
+    mock_run_pipeline.assert_called_once_with(content.id)
+
+
+@pytest.mark.django_db
+def test_youtube_upload_requires_done_content(api_client):
+    content = create_content(status="pending", video_path="videos/test.mp4")
+
+    response = api_client.post(
+        reverse("content-youtube-upload", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == "Content must be done before YouTube upload can start."
+
+
+@pytest.mark.django_db
+def test_youtube_upload_requires_video_path(api_client):
+    content = create_content(status="done", video_path=None)
+
+    response = api_client.post(
+        reverse("content-youtube-upload", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["detail"] == "Content has no generated video_path."
+
+
+@pytest.mark.django_db
+def test_youtube_upload_rejects_already_uploaded_content(api_client):
+    content = create_content(
+        status="done",
+        video_path="videos/test.mp4",
+        youtube_video_id="youtube-123",
+    )
+
+    response = api_client.post(
+        reverse("content-youtube-upload", kwargs={"content_id": content.id}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 409
+    assert response.data["detail"] == "Content has already been uploaded to YouTube."
+    assert response.data["youtube_video_id"] == "youtube-123"
+
+
+@pytest.mark.django_db
+def test_youtube_upload_queues_task(api_client):
+    content = create_content(
+        status="done",
+        video_path="videos/test.mp4",
+        youtube_title="Test YouTube Title",
+    )
+
+    mocked_task = make_mock_task()
+
+    with patch(
+        "apps.content.views.upload_to_youtube.delay",
+        return_value=mocked_task,
+    ) as mock_delay:
+        response = api_client.post(
+            reverse("content-youtube-upload", kwargs={"content_id": content.id}),
+            {},
+            format="json",
+        )
+
+    assert response.status_code == 202
+    assert response.data["content_id"] == content.id
+    assert response.data["task_id"] == "test-task-id"
+    assert response.data["message"] == "YouTube upload task queued."
+
+    mock_delay.assert_called_once_with(content.id)
+
+    assert ContentPipelineEvent.objects.filter(
+        content=content,
+        status="youtube_upload_queued",
+    ).exists()

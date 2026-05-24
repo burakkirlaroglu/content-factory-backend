@@ -1,0 +1,291 @@
+from django.shortcuts import get_object_or_404
+
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.content.models import (
+    Content,
+)
+
+from apps.content.serializers import (
+    ContentCreateSerializer,
+    ContentDetailSerializer,
+    ContentListSerializer,
+    ContentScriptGenerateSerializer,
+    ContentStatusSerializer,
+    ManualConversationSubmitSerializer
+)
+from apps.content.services.content_creation_service import ContentCreationService
+from apps.pipelines.models import ContentPipelineEvent
+from apps.pipelines.services.pipeline_event_service import PipelineEventService
+from apps.scripts.services.dialogue_service import DialogueService
+from apps.content.tasks import (
+    apply_manual_conversation,
+    run_content_pipeline,
+    run_manual_conversation_pipeline,
+    upload_to_youtube,
+)
+
+from apps.content.exceptions import (
+    ContentAlreadyUploadedToYouTube,
+    ContentNotReadyForYouTubeUpload,
+    ContentVideoPathMissing,
+    InvalidManualConversationContent,
+    ManualConversationMissing,
+    ManualConversationPipelineStartNotAllowed,
+    ManualConversationScriptGenerationNotAllowed,
+    SceneMissing,
+)
+
+
+class ContentCreateAPIView(APIView):
+    def post(self, request):
+        serializer = ContentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        result = ContentCreationService.create(serializer)
+
+        response_serializer = ContentDetailSerializer(result.content)
+
+        response_data = {
+            "content": response_serializer.data,
+            "task_id": result.task_id,
+        }
+
+        if result.script_result is not None:
+            response_data["script_result"] = {
+                "dialogue_item_count": len(result.script_result.get("dialogue", [])),
+                "scene": result.script_result.get("scene", ""),
+            }
+
+        return Response(
+            response_data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ContentListAPIView(APIView):
+    def get(self, request):
+        queryset = Content.objects.all().order_by("-created_at")
+
+        serializer = ContentListSerializer(queryset, many=True)
+        return Response(serializer.data)
+
+
+class ContentDetailAPIView(APIView):
+    def get(self, request, content_id):
+        content = get_object_or_404(
+            Content.objects.prefetch_related(
+                "sections",
+                "pipeline_events",
+            ),
+            id=content_id,
+        )
+
+        serializer = ContentDetailSerializer(content)
+        return Response(serializer.data)
+
+
+class ContentStatusAPIView(APIView):
+    def get(self, request, content_id):
+        content = get_object_or_404(
+            Content.objects.prefetch_related(
+                "sections",
+                "pipeline_events",
+            ),
+            id=content_id,
+        )
+
+        serializer = ContentStatusSerializer(content)
+        return Response(serializer.data)
+
+
+class ContentScriptGenerateAPIView(APIView):
+    def post(self, request, content_id):
+        content = get_object_or_404(Content, id=content_id)
+
+        if content.pipeline_type == "manual_conversation":
+            raise ManualConversationScriptGenerationNotAllowed()
+
+        serializer = ContentScriptGenerateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        result = DialogueService.generate(content)
+
+        content.refresh_from_db()
+
+        response_serializer = ContentDetailSerializer(content)
+
+        return Response(
+            {
+                "content": response_serializer.data,
+                "result": {
+                    "scene": result.get("scene", ""),
+                    "dialogue_item_count": len(result.get("dialogue", [])),
+                    "vocabulary_count": len(result.get("vocabulary", [])),
+                    "grammar_notes_count": len(result.get("grammar_notes", [])),
+                    "useful_expressions_count": len(
+                        result.get("useful_expressions", [])
+                    ),
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ContentPipelineStartAPIView(APIView):
+    """
+    Existing content için full auto pipeline başlatır.
+    Manual conversation content için bu endpoint kullanılmaz.
+    """
+
+    def post(self, request, content_id):
+        content = get_object_or_404(Content, id=content_id)
+
+        if content.pipeline_type == "manual_conversation":
+            raise ManualConversationPipelineStartNotAllowed()
+
+        task = run_content_pipeline(content.id)
+
+        return Response(
+            {
+                "content_id": content.id,
+                "task_id": task.id,
+                "status": content.status,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class ManualConversationSubmitAPIView(APIView):
+    """
+    Manuel conversation JSON alır ve Content içine işler.
+
+    Bu endpoint video üretmez.
+    Sadece conversation'ı validate eder ve kaydeder.
+    """
+
+    def post(self, request, content_id):
+        content = get_object_or_404(Content, id=content_id)
+
+        if content.pipeline_type != "manual_conversation":
+            raise InvalidManualConversationContent()
+
+        serializer = ManualConversationSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        task = apply_manual_conversation.delay(
+            content.id,
+            serializer.validated_data,
+        )
+
+        return Response(
+            {
+                "content_id": content.id,
+                "task_id": task.id,
+                "message": "Manual conversation submitted for validation.",
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class ManualConversationPipelineStartAPIView(APIView):
+    """
+    Manuel conversation hazır olduktan sonra media pipeline başlatır.
+
+    Akış:
+    validate_script_quality
+    generate_timeline
+    generate_audio
+    generate_subtitle
+    render_video
+    generate_metadata
+    finalize_content
+    """
+
+    def post(self, request, content_id):
+        content = get_object_or_404(Content, id=content_id)
+
+        if content.pipeline_type != "manual_conversation":
+            return Response(
+                {
+                    "detail": (
+                        "This content is not configured for manual_conversation pipeline."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not content.dialogue:
+            raise ManualConversationMissing()
+
+        if not content.scene:
+            raise SceneMissing()
+
+        task = run_manual_conversation_pipeline(content.id)
+
+        return Response(
+            {
+                "content_id": content.id,
+                "task_id": task.id,
+                "status": content.status,
+                "message": "Manual conversation media pipeline started.",
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class ContentYouTubeUploadStartAPIView(APIView):
+    """
+    Existing content için YouTube upload task'ını başlatır.
+
+    Bu endpoint upload işlemini senkron yapmaz.
+    Sadece mevcut upload_to_youtube Celery task'ını kuyruğa atar.
+    """
+
+    def post(self, request, content_id):
+        content = get_object_or_404(Content, id=content_id)
+
+        if content.status != "done":
+            raise ContentNotReadyForYouTubeUpload(
+                detail={
+                    "detail": ContentNotReadyForYouTubeUpload.default_detail,
+                    "current_status": content.status,
+                }
+            )
+
+        if not content.video_path:
+            raise ContentVideoPathMissing()
+
+        if content.youtube_video_id:
+            raise ContentAlreadyUploadedToYouTube(
+                detail={
+                    "detail": ContentAlreadyUploadedToYouTube.default_detail,
+                    "content_id": content.id,
+                    "youtube_video_id": content.youtube_video_id,
+                    "status": content.status,
+                }
+            )
+
+        PipelineEventService.create(
+            content_id=content.id,
+            status="youtube_upload_queued",
+            message="YouTube upload task has been queued.",
+            metadata={
+                "video_path": content.video_path,
+                "youtube_title": content.youtube_title,
+            },
+        )
+
+        task = upload_to_youtube.delay(content.id)
+
+        return Response(
+            {
+                "content_id": content.id,
+                "task_id": task.id,
+                "status": content.status,
+                "message": "YouTube upload task queued.",
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )

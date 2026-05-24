@@ -1,0 +1,880 @@
+# apps/content/tasks.py
+
+import logging
+
+from django.db import transaction
+
+from apps.content.models import Content
+from apps.content.services.status_service import ContentStatusService
+from apps.media.services.audio_service import AudioService
+from apps.media.services.media_asset_service import MediaAssetService
+from apps.media.services.subtitle_service import SubtitleService
+from apps.media.services.video_service import VideoService
+from apps.pipelines.services.pipeline_event_service import PipelineEventService
+from apps.publishing.services.metadata_service import MetadataService
+from apps.publishing.services.publication_service import YouTubePublicationService
+from apps.scripts.services.dialogue_service import DialogueService
+from apps.scripts.services.manual_conversation_service import (
+    ManualConversationService,
+    ManualConversationValidationError,
+)
+from apps.scripts.services.script_data_service import ScriptDataService
+from apps.scripts.services.timeline_service import TimelineService
+
+from apps.content.constants import ContentStatus, PipelineStep
+from apps.pipelines.services.pipeline_state_service import PipelineStateService
+from config.celery_task_decorators import (
+    audio_task,
+    default_task,
+    llm_task,
+    video_task,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------
+# Quality Gate Settings
+# ---------------------------------------------------------------------
+
+MIN_WORD_RATIO_FOR_TTS = 0.75
+MIN_ESTIMATED_MINUTE_RATIO_FOR_TTS = 0.65
+MAX_WARNING_SECTIONS_FOR_TTS = 1
+MIN_REVIEW_SCORE_FOR_TTS = 7
+
+
+# ---------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------
+
+def add_pipeline_event(
+    content_id: int,
+    status: str,
+    message: str | None = None,
+    metadata: dict | None = None,
+):
+    PipelineEventService.create(
+        content_id=content_id,
+        status=status,
+        message=message,
+        metadata=metadata,
+    )
+
+
+def get_content(content_id: int) -> Content:
+    return Content.objects.get(id=content_id)
+
+
+def get_media_payload(content: Content) -> dict:
+    return MediaAssetService.get_payload_for_content(content)
+
+
+def get_script_payload(content: Content) -> dict:
+    return ScriptDataService.get_payload_for_content(content)
+
+
+def estimate_dialogue_word_count(content: Content) -> int:
+    script_payload = get_script_payload(content)
+
+    return sum(
+        len((item.get("text") or "").split())
+        for item in (script_payload["dialogue"] or [])
+        if isinstance(item, dict)
+    )
+
+
+def estimate_dialogue_minutes(content: Content) -> float:
+    word_count = estimate_dialogue_word_count(content)
+
+    if word_count <= 0:
+        return 0.0
+
+    return round(word_count / 150, 2)
+
+
+def get_script_quality_report(content: Content) -> dict:
+    script_payload = get_script_payload(content)
+
+    word_count = estimate_dialogue_word_count(content)
+    target_word_count = int(content.target_word_count or 0)
+
+    word_ratio = 0.0
+    if target_word_count > 0:
+        word_ratio = round(word_count / target_word_count, 3)
+
+    estimated_minutes = estimate_dialogue_minutes(content)
+    duration_minutes = int(content.duration_minutes or 0)
+
+    estimated_minute_ratio = 0.0
+    if duration_minutes > 0:
+        estimated_minute_ratio = round(estimated_minutes / duration_minutes, 3)
+
+    sections = list(content.sections.all())
+
+    total_sections = len(sections)
+
+    warning_sections = [
+        section
+        for section in sections
+        if section.status == "ready_with_warnings"
+        or section.review_passes is False
+    ]
+
+    failed_sections = [
+        section
+        for section in sections
+        if section.status == "failed"
+    ]
+
+    low_score_sections = [
+        section
+        for section in sections
+        if int(section.review_score or 0) < MIN_REVIEW_SCORE_FOR_TTS
+    ]
+
+    problems = []
+
+    if not script_payload["dialogue"]:
+        problems.append("Dialogue is empty.")
+
+    if target_word_count > 0 and word_ratio < MIN_WORD_RATIO_FOR_TTS:
+        problems.append(
+            (
+                "Dialogue is too short for TTS. "
+                f"word_count={word_count}, target_word_count={target_word_count}, "
+                f"ratio={word_ratio}, required_ratio={MIN_WORD_RATIO_FOR_TTS}"
+            )
+        )
+
+    if duration_minutes > 0 and estimated_minute_ratio < MIN_ESTIMATED_MINUTE_RATIO_FOR_TTS:
+        problems.append(
+            (
+                "Estimated duration is too short. "
+                f"estimated_minutes={estimated_minutes}, duration_minutes={duration_minutes}, "
+                f"ratio={estimated_minute_ratio}, "
+                f"required_ratio={MIN_ESTIMATED_MINUTE_RATIO_FOR_TTS}"
+            )
+        )
+
+    if len(warning_sections) > MAX_WARNING_SECTIONS_FOR_TTS:
+        problems.append(
+            (
+                "Too many sections have quality warnings. "
+                f"warning_sections={len(warning_sections)}, "
+                f"max_allowed={MAX_WARNING_SECTIONS_FOR_TTS}"
+            )
+        )
+
+    if failed_sections:
+        problems.append(
+            f"Some sections failed: {[section.index for section in failed_sections]}"
+        )
+
+    if total_sections > 0 and low_score_sections:
+        problems.append(
+            (
+                "Some sections have low review scores: "
+                f"{[(section.index, section.review_score) for section in low_score_sections]}"
+            )
+        )
+
+    return {
+        "passes": len(problems) == 0,
+        "problems": problems,
+        "word_count": word_count,
+        "target_word_count": target_word_count,
+        "word_ratio": word_ratio,
+        "estimated_minutes": estimated_minutes,
+        "duration_minutes": duration_minutes,
+        "estimated_minute_ratio": estimated_minute_ratio,
+        "total_sections": total_sections,
+        "warning_section_count": len(warning_sections),
+        "failed_section_count": len(failed_sections),
+        "low_score_section_count": len(low_score_sections) if total_sections > 0 else 0,
+        "warning_sections": [
+            {
+                "id": section.id,
+                "index": section.index,
+                "name": section.name,
+                "status": section.status,
+                "review_score": section.review_score,
+                "review_passes": section.review_passes,
+            }
+            for section in warning_sections
+        ],
+        "failed_sections": [
+            {
+                "id": section.id,
+                "index": section.index,
+                "name": section.name,
+                "status": section.status,
+                "review_score": section.review_score,
+                "review_passes": section.review_passes,
+            }
+            for section in failed_sections
+        ],
+        "low_score_sections": [
+            {
+                "id": section.id,
+                "index": section.index,
+                "name": section.name,
+                "status": section.status,
+                "review_score": section.review_score,
+                "review_passes": section.review_passes,
+            }
+            for section in low_score_sections
+        ] if total_sections > 0 else [],
+        "thresholds": {
+            "min_word_ratio_for_tts": MIN_WORD_RATIO_FOR_TTS,
+            "min_estimated_minute_ratio_for_tts": MIN_ESTIMATED_MINUTE_RATIO_FOR_TTS,
+            "max_warning_sections_for_tts": MAX_WARNING_SECTIONS_FOR_TTS,
+            "min_review_score_for_tts": MIN_REVIEW_SCORE_FOR_TTS,
+        },
+    }
+
+
+def schedule_continue_pipeline(content_id: int) -> None:
+    from apps.pipelines.tasks import continue_pipeline
+
+    continue_pipeline.delay(content_id)
+
+
+# ---------------------------------------------------------------------
+# Tasks
+# ---------------------------------------------------------------------
+
+@llm_task(bind=True)
+def generate_dialogue(self, content_id: int):
+    try:
+        content = get_content(content_id)
+
+        result = DialogueService.generate(content)
+
+        logger.info(
+            "Dialogue generated for content_id=%s turns=%s",
+            content_id,
+            len(result.get("dialogue", [])),
+        )
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        ContentStatusService.set_failed(content_id, str(exc))
+        logger.exception("Dialogue generation failed content_id=%s", content_id)
+        raise
+
+
+@default_task(bind=True)
+def apply_manual_conversation(self, content_id: int, payload: dict):
+    try:
+        with transaction.atomic():
+            content = Content.objects.select_for_update().get(id=content_id)
+
+            if content.pipeline_type != "manual_conversation":
+                raise ValueError(
+                    "This content is not configured for manual_conversation pipeline."
+                )
+
+            content.status = "manual_conversation_validating"
+            content.error_message = None
+            content.save(
+                update_fields=[
+                    "status",
+                    "error_message",
+                    "updated_at",
+                ]
+            )
+
+            add_pipeline_event(
+                content_id=content.id,
+                status="manual_conversation_validating",
+                message="Manual conversation validation started.",
+            )
+
+            ManualConversationService.apply_to_content(
+                content=content,
+                payload=payload,
+            )
+
+        add_pipeline_event(
+            content_id=content_id,
+            status="manual_conversation_ready",
+            message="Manual conversation validated and saved.",
+            metadata={
+                "dialogue_items": len(payload.get("dialogue") or []),
+            },
+        )
+
+        logger.info("Manual conversation applied content_id=%s", content_id)
+        return content_id
+
+    except ManualConversationValidationError as exc:
+        ContentStatusService.set_failed(content_id, str(exc))
+
+        add_pipeline_event(
+            content_id=content_id,
+            status="manual_conversation_failed",
+            message=str(exc),
+        )
+
+        logger.exception(
+            "Manual conversation validation failed content_id=%s",
+            content_id,
+        )
+        raise
+
+    except Exception as exc:
+        ContentStatusService.set_failed(content_id, str(exc))
+
+        add_pipeline_event(
+            content_id=content_id,
+            status="manual_conversation_failed",
+            message=str(exc),
+        )
+
+        logger.exception(
+            "Manual conversation apply failed content_id=%s",
+            content_id,
+        )
+        raise
+
+
+@default_task(bind=True)
+def validate_script_quality(self, content_id: int):
+    try:
+        content = (
+            Content.objects
+            .prefetch_related("sections")
+            .get(id=content_id)
+        )
+
+        report = get_script_quality_report(content)
+
+        add_pipeline_event(
+            content_id=content_id,
+            status=ContentStatus.SCRIPT_QUALITY_CHECKED,
+            message="Script quality gate completed.",
+            metadata=report,
+        )
+
+        if not report["passes"]:
+            PipelineStateService.mark_script_quality_failed(
+                content=content,
+                report=report,
+            )
+
+            logger.warning(
+                "Script quality failed content_id=%s report=%s",
+                content_id,
+                report,
+            )
+
+            return content_id
+
+        PipelineStateService.mark_script_quality_passed(
+            content=content,
+            metadata=report,
+        )
+
+        logger.info("Script quality passed content_id=%s", content_id)
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.VALIDATE_SCRIPT_QUALITY,
+            error_message=str(exc),
+        )
+
+        logger.exception("Script quality validation crashed content_id=%s", content_id)
+        raise
+
+
+@default_task(bind=True)
+def generate_timeline(self, content_id: int):
+    try:
+        content = get_content(content_id)
+        script_payload = get_script_payload(content)
+
+        if script_payload["timeline"]:
+            add_pipeline_event(
+                content_id=content_id,
+                status="timeline_skipped",
+                message="Timeline already exists. Skipping timeline generation.",
+                metadata={
+                    "timeline_items": len(script_payload["timeline"]),
+                },
+            )
+
+            schedule_continue_pipeline(content_id)
+            return content_id
+
+        dialogue = script_payload["dialogue"]
+
+        if not dialogue:
+            raise ValueError("Cannot generate timeline because dialogue is empty.")
+
+        add_pipeline_event(
+            content_id=content_id,
+            status=ContentStatus.TIMELINE_GENERATING,
+            message="Timeline generation started.",
+        )
+
+        timeline = TimelineService.build(dialogue)
+
+        ScriptDataService.update_for_content(
+            content=content,
+            timeline=timeline,
+        )
+
+        PipelineStateService.mark_completed(
+            content=content,
+            step=PipelineStep.GENERATE_TIMELINE,
+            status=ContentStatus.TIMELINE_GENERATED,
+            message="Timeline generated successfully.",
+            metadata={
+                "timeline_items": len(timeline or []),
+            },
+        )
+
+        logger.info("Timeline generated for content_id=%s", content_id)
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.GENERATE_TIMELINE,
+            error_message=str(exc),
+        )
+
+        logger.exception("Timeline generation failed content_id=%s", content_id)
+        raise
+
+
+@audio_task(bind=True)
+def generate_audio(self, content_id: int):
+    try:
+        content = get_content(content_id)
+        state = PipelineStateService.get_or_create_for_content(content)
+        script_payload = get_script_payload(content)
+        media_payload = get_media_payload(content)
+
+        if media_payload.get("audio_path"):
+            add_pipeline_event(
+                content_id=content_id,
+                status="audio_skipped",
+                message="Audio already exists. Skipping audio generation.",
+                metadata={
+                    "audio_path": media_payload["audio_path"],
+                },
+            )
+
+            schedule_continue_pipeline(content_id)
+            return content_id
+
+        if not state.audio_approved:
+            PipelineStateService.mark_waiting_audio_approval(content)
+            return content_id
+
+        if not script_payload["dialogue"]:
+            raise ValueError("Cannot generate audio because dialogue is empty.")
+
+        add_pipeline_event(
+            content_id=content_id,
+            status=ContentStatus.AUDIO_GENERATING,
+            message="Audio generation started.",
+        )
+
+        audio_path = AudioService.generate(content)
+
+        media_asset = MediaAssetService.update_for_content(
+            content=content,
+            audio_path=audio_path,
+        )
+
+        PipelineStateService.mark_completed(
+            content=content,
+            step=PipelineStep.GENERATE_AUDIO,
+            status=ContentStatus.AUDIO_GENERATED,
+            message="Audio generated successfully.",
+            metadata={
+                "audio_path": media_asset.audio_path,
+            },
+        )
+
+        logger.info("Audio generated for content_id=%s", content_id)
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.GENERATE_AUDIO,
+            error_message=str(exc),
+            public_status=ContentStatus.AUDIO_FAILED,
+        )
+
+        logger.exception("Audio generation failed content_id=%s", content_id)
+        raise
+
+
+@video_task(bind=True)
+def generate_subtitle(self, content_id: int):
+    try:
+        content = get_content(content_id)
+        media_payload = get_media_payload(content)
+        script_payload = get_script_payload(content)
+
+        if media_payload.get("subtitle_path"):
+            add_pipeline_event(
+                content_id=content_id,
+                status="subtitle_skipped",
+                message="Subtitle already exists. Skipping subtitle generation.",
+                metadata={
+                    "subtitle_path": media_payload["subtitle_path"],
+                },
+            )
+
+            schedule_continue_pipeline(content_id)
+            return content_id
+
+        audio_path = media_payload.get("audio_path")
+
+        if not audio_path:
+            raise ValueError("Cannot generate subtitle because audio_path is empty.")
+
+        if not script_payload["timeline"]:
+            raise ValueError("Cannot generate subtitle because timeline is empty.")
+
+        add_pipeline_event(
+            content_id=content_id,
+            status=ContentStatus.SUBTITLE_GENERATING,
+            message="Subtitle generation started.",
+            metadata={
+                "audio_path": audio_path,
+            },
+        )
+
+        subtitle_path = SubtitleService.generate(content)
+
+        media_asset = MediaAssetService.update_for_content(
+            content=content,
+            subtitle_path=subtitle_path,
+        )
+
+        PipelineStateService.mark_completed(
+            content=content,
+            step=PipelineStep.GENERATE_SUBTITLE,
+            status=ContentStatus.SUBTITLE_GENERATED,
+            message="Subtitle generated successfully.",
+            metadata={
+                "subtitle_path": media_asset.subtitle_path,
+            },
+        )
+
+        logger.info("Subtitle generated for content_id=%s", content_id)
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.GENERATE_SUBTITLE,
+            error_message=str(exc),
+        )
+
+        logger.exception("Subtitle generation failed content_id=%s", content_id)
+        raise
+
+
+@video_task(bind=True)
+def render_video(self, content_id: int):
+    try:
+        content = get_content(content_id)
+        media_payload = get_media_payload(content)
+
+        if media_payload.get("video_path"):
+            add_pipeline_event(
+                content_id=content_id,
+                status="video_skipped",
+                message="Video already exists. Skipping video render.",
+                metadata={
+                    "video_path": media_payload["video_path"],
+                },
+            )
+
+            schedule_continue_pipeline(content_id)
+            return content_id
+
+        audio_path = media_payload.get("audio_path")
+        subtitle_path = media_payload.get("subtitle_path")
+
+        if not audio_path:
+            raise ValueError("Cannot render video because audio_path is empty.")
+
+        if not subtitle_path:
+            raise ValueError("Cannot render video because subtitle_path is empty.")
+
+        add_pipeline_event(
+            content_id=content_id,
+            status=ContentStatus.VIDEO_RENDERING,
+            message="Video rendering started.",
+            metadata={
+                "audio_path": audio_path,
+                "subtitle_path": subtitle_path,
+            },
+        )
+
+        video_path = VideoService.render(content)
+
+        media_asset = MediaAssetService.update_for_content(
+            content=content,
+            video_path=video_path,
+        )
+
+        PipelineStateService.mark_completed(
+            content=content,
+            step=PipelineStep.RENDER_VIDEO,
+            status=ContentStatus.VIDEO_RENDERED,
+            message="Video rendered successfully.",
+            metadata={
+                "video_path": media_asset.video_path,
+            },
+        )
+
+        logger.info("Video rendered for content_id=%s", content_id)
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.RENDER_VIDEO,
+            error_message=str(exc),
+        )
+
+        logger.exception("Video rendering failed content_id=%s", content_id)
+        raise
+
+
+@llm_task(bind=True)
+def generate_metadata(self, content_id: int):
+    try:
+        content = get_content(content_id)
+        script_payload = get_script_payload(content)
+        publication_payload = YouTubePublicationService.get_payload_for_content(content)
+
+        if publication_payload.get("title") and publication_payload.get("description"):
+            add_pipeline_event(
+                content_id=content_id,
+                status="metadata_skipped",
+                message="Publishing metadata already exists. Skipping metadata generation.",
+                metadata={
+                    "title": publication_payload.get("title"),
+                    "status": publication_payload.get("status"),
+                },
+            )
+
+            schedule_continue_pipeline(content_id)
+            return content_id
+
+        if not script_payload["dialogue"]:
+            raise ValueError("Cannot generate metadata because dialogue is empty.")
+
+        add_pipeline_event(
+            content_id=content_id,
+            status=ContentStatus.METADATA_GENERATING,
+            message="Metadata generation started.",
+        )
+
+        metadata = MetadataService.generate(content)
+
+        publication = YouTubePublicationService.update_metadata_for_content(
+            content=content,
+            title=metadata["youtube_title"],
+            description=metadata["youtube_description"],
+            tags=metadata["youtube_tags"],
+        )
+
+        PipelineStateService.mark_completed(
+            content=content,
+            step=PipelineStep.GENERATE_METADATA,
+            status=ContentStatus.METADATA_GENERATED,
+            message="Metadata generated successfully.",
+            metadata={
+                "youtube_title": publication.title,
+                "youtube_tags": publication.tags,
+                "publication_status": publication.status,
+            },
+        )
+
+        logger.info("Metadata generated for content_id=%s", content_id)
+
+        schedule_continue_pipeline(content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        YouTubePublicationService.mark_failed(content, str(exc))
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.GENERATE_METADATA,
+            error_message=str(exc),
+        )
+
+        logger.exception("Metadata generation failed content_id=%s", content_id)
+        raise
+
+
+@default_task(bind=True)
+def upload_to_youtube(self, content_id: int):
+    try:
+        content = get_content(content_id)
+        media_payload = get_media_payload(content)
+
+        video_path = media_payload.get("video_path")
+
+        if not video_path:
+            raise ValueError("Cannot upload to YouTube because video_path is empty.")
+
+        publication = YouTubePublicationService.mark_uploading(content)
+
+        add_pipeline_event(
+            content_id=content_id,
+            status="youtube_uploading",
+            message="YouTube upload started.",
+            metadata={
+                "video_path": video_path,
+                "publication_status": publication.status,
+            },
+        )
+
+        from apps.publishing.services.youtube_service import YouTubeService
+
+        response = YouTubeService().upload_content(content)
+
+        video_id = response.get("id")
+
+        if not video_id:
+            raise ValueError("YouTube upload response does not contain video id.")
+
+        publication = YouTubePublicationService.mark_uploaded(
+            content=content,
+            video_id=video_id,
+            response=response,
+        )
+
+        content.status = "uploaded"
+        content.save(
+            update_fields=[
+                "status",
+                "updated_at",
+            ]
+        )
+
+        add_pipeline_event(
+            content_id=content_id,
+            status="uploaded",
+            message="Content uploaded to YouTube.",
+            metadata={
+                "youtube_video_id": publication.video_id,
+                "youtube_url": publication.url,
+                "publication_status": publication.status,
+            },
+        )
+
+        logger.info("Content uploaded to YouTube content_id=%s", content_id)
+        return content_id
+
+    except Exception as exc:
+        ContentStatusService.set_failed(content_id, str(exc))
+
+        try:
+            content = get_content(content_id)
+            YouTubePublicationService.mark_failed(content, str(exc))
+        except Exception:
+            logger.exception(
+                "Could not mark YouTube publication as failed content_id=%s",
+                content_id,
+            )
+
+        logger.exception("YouTube upload failed content_id=%s", content_id)
+        raise
+
+
+@default_task(bind=True)
+def finalize_content(self, content_id: int):
+    try:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_completed(
+            content=content,
+            step=PipelineStep.FINALIZE,
+            status=ContentStatus.DONE,
+            message="Content pipeline completed successfully.",
+        )
+
+        logger.info("Content finalized content_id=%s", content_id)
+
+        return content_id
+
+    except Exception as exc:
+        content = get_content(content_id)
+
+        PipelineStateService.mark_failed(
+            content=content,
+            step=PipelineStep.FINALIZE,
+            error_message=str(exc),
+        )
+
+        logger.exception("Finalization failed content_id=%s", content_id)
+        raise
+
+
+# ---------------------------------------------------------------------
+# Pipeline Starters
+# ---------------------------------------------------------------------
+
+def run_script_pipeline(content_id: int):
+    from apps.pipelines.tasks import continue_pipeline
+
+    return continue_pipeline.delay(content_id)
+
+
+def run_content_pipeline(content_id: int):
+    from apps.pipelines.tasks import continue_pipeline
+
+    return continue_pipeline.delay(content_id)
+
+
+def run_manual_conversation_pipeline(content_id: int):
+    from apps.pipelines.tasks import continue_pipeline
+
+    return continue_pipeline.delay(content_id)
