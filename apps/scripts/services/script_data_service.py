@@ -37,13 +37,14 @@ class ScriptDataService:
 
     @classmethod
     def update_for_content(
-        cls,
-        *,
-        content,
-        scene=None,
-        dialogue=None,
-        timeline=None,
-        manual_conversation_payload=None,
+            cls,
+            *,
+            content,
+            scene=None,
+            dialogue=None,
+            timeline=None,
+            manual_conversation_payload=None,
+            source_type=None,
     ):
         script, _ = ContentScript.objects.get_or_create(content=content)
 
@@ -64,6 +65,10 @@ class ScriptDataService:
         if manual_conversation_payload is not None:
             script.manual_conversation_payload = manual_conversation_payload or {}
             update_fields.append("manual_conversation_payload")
+
+        if source_type is not None and hasattr(script, "source_type"):
+            script.source_type = source_type or ""
+            update_fields.append("source_type")
 
         if update_fields:
             update_fields.append("updated_at")
