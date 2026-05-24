@@ -1,34 +1,52 @@
-# tests/media/test_audio_service_tts_mode.py
-
-from types import SimpleNamespace
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
 
+from apps.content.models import Content
+from apps.media.services.audio_service import AudioService
+from apps.scripts.services.script_data_service import ScriptDataService
 from apps.settings.registry import AppSettingKeys, TTSMode
 from apps.settings.services import AppSettingService
-from apps.media.services.audio_service import AudioService
 
 
-class DummyContent(SimpleNamespace):
-    def save(self, update_fields=None):
-        self.saved_update_fields = update_fields
+DIALOGUE = [
+    {
+        "speaker": "Olivia",
+        "text": "Hello William, today we are testing the silent audio pipeline.",
+        "emotion": "friendly",
+        "pause_after_seconds": 0.3,
+    }
+]
 
 
 def make_content():
-    return DummyContent(
-        id=1,
-        dialogue=[
-            {
-                "speaker": "Olivia",
-                "text": "Hello William, today we are testing the silent audio pipeline.",
-                "emotion": "friendly",
-                "pause_after_seconds": 0.3,
-            }
-        ],
-        timeline=None,
+    content = Content.objects.create(
+        title="Audio Service Test",
+        topic="Silent audio pipeline",
+        language="english",
+        level="A2",
+        duration_minutes=1,
+        target_word_count=100,
+        pipeline_type="manual_conversation",
+        status="dialogue_generated",
     )
+
+    ScriptDataService.update_for_content(
+        content=content,
+        scene="Podcast studio",
+        dialogue=DIALOGUE,
+    )
+
+    return content
+
+
+def get_timeline(content):
+    content.refresh_from_db()
+
+    script_payload = ScriptDataService.get_payload_for_content(content)
+    return script_payload["timeline"]
 
 
 @pytest.mark.django_db
@@ -50,8 +68,8 @@ def test_audio_service_uses_silent_audio_when_tts_mode_is_silent(tmp_path):
                 patch.object(AudioService, "_merge_wav_files") as merge_mock, \
                 patch.object(AudioService, "_convert_wav_to_mp3") as convert_mp3_mock:
             duration_mock.side_effect = [
-                2.5,  # segment duration
-                0.3,  # silence duration
+                2.5,
+                0.3,
             ]
 
             result = AudioService.generate(content)
@@ -65,9 +83,15 @@ def test_audio_service_uses_silent_audio_when_tts_mode_is_silent(tmp_path):
     merge_mock.assert_called_once()
     convert_mp3_mock.assert_called_once()
 
-    assert result.endswith("outputs/audio/content_1.mp3")
+    result_path = Path(result)
 
-    assert content.timeline == [
+    assert result_path.name == f"content_{content.id}.mp3"
+    assert result_path.parent.name == "audio"
+    assert result_path.parent.parent.name == "outputs"
+
+    timeline = get_timeline(content)
+
+    assert timeline == [
         {
             "speaker": "Olivia",
             "text": "Hello William, today we are testing the silent audio pipeline.",
@@ -77,8 +101,6 @@ def test_audio_service_uses_silent_audio_when_tts_mode_is_silent(tmp_path):
             "pause_after_seconds": 0.3,
         }
     ]
-
-    assert content.saved_update_fields == ["timeline", "updated_at"]
 
 
 @pytest.mark.django_db
@@ -100,8 +122,8 @@ def test_audio_service_uses_real_audio_when_tts_mode_is_real(tmp_path):
                 patch.object(AudioService, "_merge_wav_files") as merge_mock, \
                 patch.object(AudioService, "_convert_wav_to_mp3") as convert_mp3_mock:
             duration_mock.side_effect = [
-                2.5,  # segment duration
-                0.3,  # silence duration
+                2.5,
+                0.3,
             ]
 
             result = AudioService.generate(content)
@@ -115,14 +137,18 @@ def test_audio_service_uses_real_audio_when_tts_mode_is_real(tmp_path):
     merge_mock.assert_called_once()
     convert_mp3_mock.assert_called_once()
 
-    assert result.endswith("outputs/audio/content_1.mp3")
+    result_path = Path(result)
 
-    assert content.timeline[0]["start"] == 0.0
-    assert content.timeline[0]["end"] == 2.5
-    assert content.timeline[0]["duration"] == 2.5
-    assert content.timeline[0]["pause_after_seconds"] == 0.3
+    assert result_path.name == f"content_{content.id}.mp3"
+    assert result_path.parent.name == "audio"
+    assert result_path.parent.parent.name == "outputs"
 
-    assert content.saved_update_fields == ["timeline", "updated_at"]
+    timeline = get_timeline(content)
+
+    assert timeline[0]["start"] == 0.0
+    assert timeline[0]["end"] == 2.5
+    assert timeline[0]["duration"] == 2.5
+    assert timeline[0]["pause_after_seconds"] == 0.3
 
 
 def test_estimate_silent_segment_duration_returns_minimum_for_empty_text():

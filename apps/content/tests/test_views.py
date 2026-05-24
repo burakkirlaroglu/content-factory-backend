@@ -2,11 +2,13 @@ import pytest
 from unittest.mock import Mock, patch
 
 from django.urls import reverse
-from rest_framework.test import APIClient
 
 from apps.content.models import Content
 from apps.content.tests.factories import create_content
+from apps.media.services.media_asset_service import MediaAssetService
 from apps.pipelines.models import ContentPipelineEvent
+from apps.publishing.services.publication_service import YouTubePublicationService
+from apps.scripts.services.script_data_service import ScriptDataService
 from apps.scripts.tests.fixtures import build_valid_manual_conversation_payload
 
 
@@ -253,8 +255,12 @@ def test_manual_conversation_start_pipeline_rejects_non_manual_content(editor_cl
 def test_manual_conversation_start_pipeline_requires_dialogue(editor_client):
     content = create_content(
         pipeline_type="manual_conversation",
+    )
+
+    ScriptDataService.update_for_content(
+        content=content,
         scene="Podcast studio",
-        dialogue=None,
+        dialogue=[],
     )
 
     response = editor_client.post(
@@ -276,7 +282,11 @@ def test_manual_conversation_start_pipeline_requires_scene(editor_client):
 
     content = create_content(
         pipeline_type="manual_conversation",
-        scene=None,
+    )
+
+    ScriptDataService.update_for_content(
+        content=content,
+        scene="",
         dialogue=payload["dialogue"],
     )
 
@@ -298,6 +308,10 @@ def test_manual_conversation_start_pipeline_runs_task(editor_client):
 
     content = create_content(
         pipeline_type="manual_conversation",
+    )
+
+    ScriptDataService.update_for_content(
+        content=content,
         scene=payload["scene"],
         dialogue=payload["dialogue"],
     )
@@ -323,10 +337,15 @@ def test_manual_conversation_start_pipeline_runs_task(editor_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_requires_done_content(editor_client):
-    content = create_content(status="pending", video_path="videos/test.mp4")
+def test_youtube_upload_requires_done_content(admin_client):
+    content = create_content(status="pending")
 
-    response = editor_client.post(
+    MediaAssetService.update_for_content(
+        content=content,
+        video_path="videos/test.mp4",
+    )
+
+    response = admin_client.post(
         reverse("content-youtube-upload", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -337,10 +356,10 @@ def test_youtube_upload_requires_done_content(editor_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_requires_video_path(editor_client):
-    content = create_content(status="done", video_path=None)
+def test_youtube_upload_requires_video_path(admin_client):
+    content = create_content(status="done")
 
-    response = editor_client.post(
+    response = admin_client.post(
         reverse("content-youtube-upload", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -351,14 +370,34 @@ def test_youtube_upload_requires_video_path(editor_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_rejects_already_uploaded_content(editor_client):
-    content = create_content(
-        status="done",
+def test_youtube_upload_rejects_already_uploaded_content(admin_client):
+    content = create_content(status="done")
+
+    MediaAssetService.update_for_content(
+        content=content,
         video_path="videos/test.mp4",
-        youtube_video_id="youtube-123",
     )
 
-    response = editor_client.post(
+    publication = YouTubePublicationService.update_metadata_for_content(
+        content=content,
+        title="Test YouTube Title",
+        description="Test YouTube Description",
+        tags=["test"],
+    )
+
+    publication.video_id = "youtube-123"
+    publication.url = "https://youtube.com/watch?v=youtube-123"
+    publication.status = "uploaded"
+    publication.save(
+        update_fields=[
+            "video_id",
+            "url",
+            "status",
+            "updated_at",
+        ]
+    )
+
+    response = admin_client.post(
         reverse("content-youtube-upload", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -370,11 +409,19 @@ def test_youtube_upload_rejects_already_uploaded_content(editor_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_queues_task(editor_client):
-    content = create_content(
-        status="done",
+def test_youtube_upload_queues_task(admin_client):
+    content = create_content(status="done")
+
+    MediaAssetService.update_for_content(
+        content=content,
         video_path="videos/test.mp4",
-        youtube_title="Test YouTube Title",
+    )
+
+    YouTubePublicationService.update_metadata_for_content(
+        content=content,
+        title="Test YouTube Title",
+        description="Test YouTube Description",
+        tags=["test"],
     )
 
     mocked_task = make_mock_task()
@@ -383,7 +430,7 @@ def test_youtube_upload_queues_task(editor_client):
         "apps.content.views.upload_to_youtube.delay",
         return_value=mocked_task,
     ) as mock_delay:
-        response = editor_client.post(
+        response = admin_client.post(
             reverse("content-youtube-upload", kwargs={"content_id": content.id}),
             {},
             format="json",

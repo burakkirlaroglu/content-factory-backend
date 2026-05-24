@@ -1,33 +1,12 @@
+# apps/content/views.py
+
 from django.shortcuts import get_object_or_404
 
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanViewContent, CanGenerateContent
-from apps.content.models import (
-    Content,
-)
-
-from apps.content.serializers import (
-    ContentCreateSerializer,
-    ContentDetailSerializer,
-    ContentListSerializer,
-    ContentScriptGenerateSerializer,
-    ContentStatusSerializer,
-    ManualConversationSubmitSerializer
-)
-from apps.content.services.content_creation_service import ContentCreationService
-from apps.pipelines.models import ContentPipelineEvent
-from apps.pipelines.services.pipeline_event_service import PipelineEventService
-from apps.scripts.services.dialogue_service import DialogueService
-from apps.content.tasks import (
-    apply_manual_conversation,
-    run_content_pipeline,
-    run_manual_conversation_pipeline,
-    upload_to_youtube,
-)
-
+from apps.accounts.permissions import CanGenerateContent, CanViewContent, IsAdminRole
 from apps.content.exceptions import (
     ContentAlreadyUploadedToYouTube,
     ContentNotReadyForYouTubeUpload,
@@ -38,10 +17,32 @@ from apps.content.exceptions import (
     ManualConversationScriptGenerationNotAllowed,
     SceneMissing,
 )
+from apps.content.models import Content
+from apps.content.serializers import (
+    ContentCreateSerializer,
+    ContentDetailSerializer,
+    ContentListSerializer,
+    ContentScriptGenerateSerializer,
+    ContentStatusSerializer,
+    ManualConversationSubmitSerializer,
+)
+from apps.content.services.content_creation_service import ContentCreationService
+from apps.content.tasks import (
+    apply_manual_conversation,
+    run_content_pipeline,
+    run_manual_conversation_pipeline,
+    upload_to_youtube,
+)
+from apps.media.services.media_asset_service import MediaAssetService
+from apps.pipelines.services.pipeline_event_service import PipelineEventService
+from apps.publishing.services.publication_service import YouTubePublicationService
+from apps.scripts.services.dialogue_service import DialogueService
+from apps.scripts.services.script_data_service import ScriptDataService
 
 
 class ContentCreateAPIView(APIView):
     permission_classes = [CanGenerateContent]
+
     def post(self, request):
         serializer = ContentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -69,6 +70,7 @@ class ContentCreateAPIView(APIView):
 
 class ContentListAPIView(APIView):
     permission_classes = [CanViewContent]
+
     def get(self, request):
         queryset = Content.objects.all().order_by("-created_at")
 
@@ -78,6 +80,7 @@ class ContentListAPIView(APIView):
 
 class ContentDetailAPIView(APIView):
     permission_classes = [CanViewContent]
+
     def get(self, request, content_id):
         content = get_object_or_404(
             Content.objects.prefetch_related(
@@ -93,6 +96,7 @@ class ContentDetailAPIView(APIView):
 
 class ContentStatusAPIView(APIView):
     permission_classes = [CanViewContent]
+
     def get(self, request, content_id):
         content = get_object_or_404(
             Content.objects.prefetch_related(
@@ -108,6 +112,7 @@ class ContentStatusAPIView(APIView):
 
 class ContentScriptGenerateAPIView(APIView):
     permission_classes = [CanGenerateContent]
+
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -145,6 +150,7 @@ class ContentPipelineStartAPIView(APIView):
     Existing content için full auto pipeline başlatır.
     Manual conversation content için bu endpoint kullanılmaz.
     """
+
     permission_classes = [CanGenerateContent]
 
     def post(self, request, content_id):
@@ -228,10 +234,12 @@ class ManualConversationPipelineStartAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if not content.dialogue:
+        script_payload = ScriptDataService.get_payload_for_content(content)
+
+        if not script_payload.get("dialogue"):
             raise ManualConversationMissing()
 
-        if not content.scene:
+        if not script_payload.get("scene"):
             raise SceneMissing()
 
         task = run_manual_conversation_pipeline(content.id)
@@ -255,7 +263,7 @@ class ContentYouTubeUploadStartAPIView(APIView):
     Sadece mevcut upload_to_youtube Celery task'ını kuyruğa atar.
     """
 
-    permission_classes = [CanGenerateContent]
+    permission_classes = [IsAdminRole]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -268,15 +276,22 @@ class ContentYouTubeUploadStartAPIView(APIView):
                 }
             )
 
-        if not content.video_path:
+        media_payload = MediaAssetService.get_payload_for_content(content)
+        publication_payload = YouTubePublicationService.get_payload_for_content(content)
+
+        video_path = media_payload.get("video_path")
+        youtube_video_id = publication_payload.get("video_id")
+        youtube_title = publication_payload.get("title")
+
+        if not video_path:
             raise ContentVideoPathMissing()
 
-        if content.youtube_video_id:
+        if youtube_video_id:
             raise ContentAlreadyUploadedToYouTube(
                 detail={
                     "detail": ContentAlreadyUploadedToYouTube.default_detail,
                     "content_id": content.id,
-                    "youtube_video_id": content.youtube_video_id,
+                    "youtube_video_id": youtube_video_id,
                     "status": content.status,
                 }
             )
@@ -286,8 +301,8 @@ class ContentYouTubeUploadStartAPIView(APIView):
             status="youtube_upload_queued",
             message="YouTube upload task has been queued.",
             metadata={
-                "video_path": content.video_path,
-                "youtube_title": content.youtube_title,
+                "video_path": video_path,
+                "youtube_title": youtube_title,
             },
         )
 

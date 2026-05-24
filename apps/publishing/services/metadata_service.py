@@ -1,14 +1,21 @@
 # apps/publishing/services/metadata_service.py
 
 from apps.learning.services.learning_data_service import LearningDataService
+from apps.scripts.services.script_data_service import ScriptDataService
 
 
 class MetadataService:
     @staticmethod
     def generate(content):
+        script_payload = ScriptDataService.get_payload_for_content(content)
+        dialogue = script_payload.get("dialogue") or []
+
         transcript = ""
 
-        for item in content.dialogue or []:
+        for item in dialogue:
+            if not isinstance(item, dict):
+                continue
+
             speaker = item.get("speaker", "")
             text = item.get("text", "")
             transcript += f"{speaker}: {text}\n"

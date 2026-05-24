@@ -8,6 +8,7 @@ from pathlib import Path
 import requests
 from django.conf import settings
 
+from apps.scripts.services.script_data_service import ScriptDataService
 from apps.settings.registry import AppSettingKeys, TTSMode
 from apps.settings.services import AppSettingService
 
@@ -38,6 +39,12 @@ class AudioService:
 
     @classmethod
     def generate(cls, content):
+        script_payload = ScriptDataService.get_payload_for_content(content)
+        dialogue = script_payload.get("dialogue") or []
+
+        if not dialogue:
+            raise ValueError("Cannot generate audio because dialogue is empty.")
+
         base_dir = Path(settings.BASE_DIR)
 
         audio_root = base_dir / "outputs" / "audio"
@@ -62,7 +69,10 @@ class AudioService:
         current_time = 0.0
         is_silent_mode = cls._is_silent_mode()
 
-        for index, item in enumerate(content.dialogue or [], start=1):
+        for index, item in enumerate(dialogue, start=1):
+            if not isinstance(item, dict):
+                continue
+
             speaker = item.get("speaker")
             text = item.get("text", "")
             emotion = item.get("emotion", "neutral")
@@ -127,8 +137,7 @@ class AudioService:
         cls._merge_wav_files(audio_items, final_wav_path)
         cls._convert_wav_to_mp3(final_wav_path, final_audio_path)
 
-        # DB'de okunabilir kalsın ama hesap içeride yüksek hassasiyetle yapıldı.
-        content.timeline = [
+        timeline = [
             {
                 **item,
                 "start": round(item["start"], 3),
@@ -139,7 +148,10 @@ class AudioService:
             for item in synced_timeline
         ]
 
-        content.save(update_fields=["timeline", "updated_at"])
+        ScriptDataService.update_for_content(
+            content=content,
+            timeline=timeline,
+        )
 
         return str(final_audio_path)
 

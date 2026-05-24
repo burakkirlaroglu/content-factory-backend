@@ -1,7 +1,11 @@
+# apps/media/services/subtitle_service.py
+
 import textwrap
 from pathlib import Path
 
 from django.conf import settings
+
+from apps.scripts.services.script_data_service import ScriptDataService
 
 
 class SubtitleService:
@@ -116,6 +120,12 @@ class SubtitleService:
 
     @classmethod
     def generate(cls, content):
+        script_payload = ScriptDataService.get_payload_for_content(content)
+        timeline = script_payload.get("timeline") or []
+
+        if not timeline:
+            raise ValueError("Cannot generate subtitles because timeline is empty.")
+
         output_dir = Path(settings.BASE_DIR) / "outputs" / "subtitles"
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -168,7 +178,7 @@ class SubtitleService:
         )
 
         subtitle_events = cls._build_subtitle_events(
-            timeline=content.timeline or [],
+            timeline=timeline,
             speech_offset=speech_offset,
         )
 
@@ -188,6 +198,3 @@ class SubtitleService:
         file_path.write_text("\n".join(lines), encoding="utf-8")
 
         return str(file_path)
-
-    # ELEVEN_VOICE_EMMA = WtA85syCrJwasGeHGH2p
-    # ELEVEN_VOICE_DAVID=UgBBYS2sOqTuMpoF3BR0 vDchjyOZZytffNeZXfZK
