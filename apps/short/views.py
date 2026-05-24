@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import CanViewContent, CanGenerateContent
 from apps.content.models import Content
 from apps.short.models import ContentShort
 from apps.short.serializers import (
@@ -15,6 +16,7 @@ from apps.short.tasks import create_mock_short_for_content
 
 
 class ContentShortsAPIView(APIView):
+    permission_classes = [CanViewContent]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -35,6 +37,7 @@ class ContentShortsAPIView(APIView):
 
 
 class ContentShortSourcesAPIView(APIView):
+    permission_classes = [CanViewContent]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -50,6 +53,7 @@ class ContentShortSourcesAPIView(APIView):
 
 
 class ContentMockShortGenerateAPIView(APIView):
+    permission_classes = [CanGenerateContent]
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -89,6 +93,7 @@ class ContentMockShortGenerateAPIView(APIView):
 
 
 class ContentShortDetailAPIView(APIView):
+    permission_classes = [CanViewContent]
     def get(self, request, content_id, short_id):
         short = get_object_or_404(
             ContentShort,

@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import IsAdminRole
 from apps.settings.serializers import AppSettingSerializer
 from apps.settings.services import (
     AppSettingService,
@@ -13,6 +14,7 @@ from apps.settings.services import (
 
 
 class AppSettingListAPIView(APIView):
+    permission_classes = [IsAdminRole]
     def get(self, request):
         settings = AppSettingService.list_settings()
         serializer = AppSettingSerializer(settings, many=True)
@@ -21,6 +23,7 @@ class AppSettingListAPIView(APIView):
 
 
 class AppSettingDetailAPIView(APIView):
+    permission_classes = [IsAdminRole]
     def patch(self, request, key: str):
         value = request.data.get("value")
 

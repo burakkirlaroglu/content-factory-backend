@@ -40,7 +40,6 @@ outputs/**/*.ass
 outputs/**/*.srt
 
 # Runtime / collected files
-media/
 staticfiles/
 
 # Backups

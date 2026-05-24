@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import CanViewContent, CanGenerateContent
 from apps.content.models import (
     Content,
 )
@@ -40,6 +41,7 @@ from apps.content.exceptions import (
 
 
 class ContentCreateAPIView(APIView):
+    permission_classes = [CanGenerateContent]
     def post(self, request):
         serializer = ContentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -66,6 +68,7 @@ class ContentCreateAPIView(APIView):
 
 
 class ContentListAPIView(APIView):
+    permission_classes = [CanViewContent]
     def get(self, request):
         queryset = Content.objects.all().order_by("-created_at")
 
@@ -74,6 +77,7 @@ class ContentListAPIView(APIView):
 
 
 class ContentDetailAPIView(APIView):
+    permission_classes = [CanViewContent]
     def get(self, request, content_id):
         content = get_object_or_404(
             Content.objects.prefetch_related(
@@ -88,6 +92,7 @@ class ContentDetailAPIView(APIView):
 
 
 class ContentStatusAPIView(APIView):
+    permission_classes = [CanViewContent]
     def get(self, request, content_id):
         content = get_object_or_404(
             Content.objects.prefetch_related(
@@ -102,6 +107,7 @@ class ContentStatusAPIView(APIView):
 
 
 class ContentScriptGenerateAPIView(APIView):
+    permission_classes = [CanGenerateContent]
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -139,6 +145,7 @@ class ContentPipelineStartAPIView(APIView):
     Existing content için full auto pipeline başlatır.
     Manual conversation content için bu endpoint kullanılmaz.
     """
+    permission_classes = [CanGenerateContent]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -165,6 +172,8 @@ class ManualConversationSubmitAPIView(APIView):
     Bu endpoint video üretmez.
     Sadece conversation'ı validate eder ve kaydeder.
     """
+
+    permission_classes = [CanGenerateContent]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -203,6 +212,8 @@ class ManualConversationPipelineStartAPIView(APIView):
     generate_metadata
     finalize_content
     """
+
+    permission_classes = [CanGenerateContent]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -243,6 +254,8 @@ class ContentYouTubeUploadStartAPIView(APIView):
     Bu endpoint upload işlemini senkron yapmaz.
     Sadece mevcut upload_to_youtube Celery task'ını kuyruğa atar.
     """
+
+    permission_classes = [CanGenerateContent]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
