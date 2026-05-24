@@ -1,165 +1,119 @@
-from __future__ import annotations
+# apps/media/services/media_asset_service.py
 
-from typing import Any
-
-from apps.content.models import Content
 from apps.media.models import ContentMediaAsset
 
 
 class MediaAssetService:
     """
-    Content'e ait media output bilgisinin tek okuma/yazma noktası.
+    Canonical media asset access layer.
 
-    Yeni source of truth:
+    Source of truth:
     - ContentMediaAsset.audio_path
     - ContentMediaAsset.subtitle_path
     - ContentMediaAsset.video_path
+    - ContentMediaAsset.thumbnail_path
+    - ContentMediaAsset.duration_seconds
 
-    Geçiş döneminde legacy Content alanları da sync edilir:
-    - content.audio_path
-    - content.subtitle_path
-    - content.video_path
+    This service must not read/write legacy Content media fields.
     """
 
     @classmethod
-    def get_or_create_for_content(cls, content: Content) -> ContentMediaAsset:
-        media_asset, _ = ContentMediaAsset.objects.get_or_create(
-            content=content,
-            defaults={
-                "audio_path": getattr(content, "audio_path", None),
-                "subtitle_path": getattr(content, "subtitle_path", None),
-                "video_path": getattr(content, "video_path", None),
-            },
-        )
+    def get_payload_for_content(cls, content) -> dict:
+        media_asset = cls._get_media_asset(content)
 
-        return media_asset
-
-    @classmethod
-    def get_payload_for_content(cls, content: Content) -> dict[str, Any]:
-        media_asset = cls.get_or_create_for_content(content)
+        if media_asset is None:
+            return {
+                "audio_path": "",
+                "subtitle_path": "",
+                "video_path": "",
+                "thumbnail_path": "",
+                "duration_seconds": None,
+            }
 
         return {
-            "audio_path": media_asset.audio_path,
-            "subtitle_path": media_asset.subtitle_path,
-            "video_path": media_asset.video_path,
-            "thumbnail_path": media_asset.thumbnail_path,
-            "duration_seconds": media_asset.duration_seconds,
-            "extra": media_asset.extra or {},
+            "audio_path": media_asset.audio_path or "",
+            "subtitle_path": media_asset.subtitle_path or "",
+            "video_path": media_asset.video_path or "",
+            "thumbnail_path": getattr(media_asset, "thumbnail_path", "") or "",
+            "duration_seconds": getattr(media_asset, "duration_seconds", None),
         }
 
     @classmethod
     def update_for_content(
         cls,
-        content: Content,
-        audio_path: str | None = None,
-        subtitle_path: str | None = None,
-        video_path: str | None = None,
-        thumbnail_path: str | None = None,
-        duration_seconds: float | None = None,
-        extra: dict[str, Any] | None = None,
-        sync_legacy_content_fields: bool = True,
-    ) -> ContentMediaAsset:
-        media_asset = cls.get_or_create_for_content(content)
+        *,
+        content,
+        audio_path=None,
+        subtitle_path=None,
+        video_path=None,
+        thumbnail_path=None,
+        duration_seconds=None,
+    ):
+        media_asset, _ = ContentMediaAsset.objects.get_or_create(
+            content=content,
+        )
 
-        update_fields = ["updated_at"]
+        update_fields = []
 
         if audio_path is not None:
-            media_asset.audio_path = audio_path
+            media_asset.audio_path = audio_path or ""
             update_fields.append("audio_path")
 
         if subtitle_path is not None:
-            media_asset.subtitle_path = subtitle_path
+            media_asset.subtitle_path = subtitle_path or ""
             update_fields.append("subtitle_path")
 
         if video_path is not None:
-            media_asset.video_path = video_path
+            media_asset.video_path = video_path or ""
             update_fields.append("video_path")
 
-        if thumbnail_path is not None:
-            media_asset.thumbnail_path = thumbnail_path
+        if thumbnail_path is not None and hasattr(media_asset, "thumbnail_path"):
+            media_asset.thumbnail_path = thumbnail_path or ""
             update_fields.append("thumbnail_path")
 
-        if duration_seconds is not None:
+        if duration_seconds is not None and hasattr(media_asset, "duration_seconds"):
             media_asset.duration_seconds = duration_seconds
             update_fields.append("duration_seconds")
 
-        if extra is not None:
-            media_asset.extra = extra
-            update_fields.append("extra")
-
-        media_asset.save(update_fields=update_fields)
-
-        if sync_legacy_content_fields:
-            cls._sync_legacy_content_fields(
-                content=content,
-                audio_path=audio_path,
-                subtitle_path=subtitle_path,
-                video_path=video_path,
-            )
+        if update_fields:
+            update_fields.append("updated_at")
+            media_asset.save(update_fields=update_fields)
 
         return media_asset
 
     @classmethod
-    def clear_for_content(
-        cls,
-        content: Content,
-        sync_legacy_content_fields: bool = True,
-    ) -> ContentMediaAsset:
-        media_asset = cls.get_or_create_for_content(content)
-
-        media_asset.audio_path = None
-        media_asset.subtitle_path = None
-        media_asset.video_path = None
-        media_asset.thumbnail_path = None
-        media_asset.duration_seconds = None
-        media_asset.extra = {}
-        media_asset.save(
-            update_fields=[
-                "audio_path",
-                "subtitle_path",
-                "video_path",
-                "thumbnail_path",
-                "duration_seconds",
-                "extra",
-                "updated_at",
-            ]
+    def clear_for_content(cls, content):
+        media_asset, _ = ContentMediaAsset.objects.get_or_create(
+            content=content,
         )
 
-        if sync_legacy_content_fields:
-            content.audio_path = None
-            content.subtitle_path = None
-            content.video_path = None
-            content.save(
-                update_fields=[
-                    "audio_path",
-                    "subtitle_path",
-                    "video_path",
-                    "updated_at",
-                ]
-            )
+        update_fields = []
+
+        media_asset.audio_path = ""
+        update_fields.append("audio_path")
+
+        media_asset.subtitle_path = ""
+        update_fields.append("subtitle_path")
+
+        media_asset.video_path = ""
+        update_fields.append("video_path")
+
+        if hasattr(media_asset, "thumbnail_path"):
+            media_asset.thumbnail_path = ""
+            update_fields.append("thumbnail_path")
+
+        if hasattr(media_asset, "duration_seconds"):
+            media_asset.duration_seconds = None
+            update_fields.append("duration_seconds")
+
+        update_fields.append("updated_at")
+        media_asset.save(update_fields=update_fields)
 
         return media_asset
 
     @staticmethod
-    def _sync_legacy_content_fields(
-        content: Content,
-        audio_path: str | None = None,
-        subtitle_path: str | None = None,
-        video_path: str | None = None,
-    ) -> None:
-        update_fields = ["updated_at"]
-
-        if audio_path is not None and hasattr(content, "audio_path"):
-            content.audio_path = audio_path
-            update_fields.append("audio_path")
-
-        if subtitle_path is not None and hasattr(content, "subtitle_path"):
-            content.subtitle_path = subtitle_path
-            update_fields.append("subtitle_path")
-
-        if video_path is not None and hasattr(content, "video_path"):
-            content.video_path = video_path
-            update_fields.append("video_path")
-
-        if len(update_fields) > 1:
-            content.save(update_fields=update_fields)
+    def _get_media_asset(content):
+        try:
+            return content.media_asset
+        except ContentMediaAsset.DoesNotExist:
+            return None

@@ -1,252 +1,192 @@
-from __future__ import annotations
+# apps/publishing/services/publication_service.py
 
-from typing import Any
-
-from django.utils import timezone
-
-from apps.content.models import Content
 from apps.publishing.models import ContentYouTubePublication
 
 
 class YouTubePublicationService:
     """
-    Content'e ait YouTube publish bilgisinin tek okuma/yazma noktası.
+    Canonical YouTube publication access layer.
 
-    Yeni source of truth:
+    Source of truth:
     - ContentYouTubePublication.title
     - ContentYouTubePublication.description
     - ContentYouTubePublication.tags
     - ContentYouTubePublication.video_id
+    - ContentYouTubePublication.url
     - ContentYouTubePublication.status
+    - ContentYouTubePublication.raw_response
 
-    Geçiş döneminde legacy Content alanları da sync edilir:
-    - content.youtube_title
-    - content.youtube_description
-    - content.youtube_tags
-    - content.youtube_video_id
+    This service must not read/write legacy Content YouTube fields.
     """
 
     @classmethod
-    def get_or_create_for_content(
-        cls,
-        content: Content,
-    ) -> ContentYouTubePublication:
-        publication, _ = ContentYouTubePublication.objects.get_or_create(
-            content=content,
-            defaults={
-                "title": getattr(content, "youtube_title", None),
-                "description": getattr(content, "youtube_description", None),
-                "tags": cls._safe_list(getattr(content, "youtube_tags", None)),
-                "video_id": getattr(content, "youtube_video_id", None),
-                "status": cls._initial_status_from_content(content),
-            },
-        )
+    def get_payload_for_content(cls, content) -> dict:
+        publication = cls._get_publication(content)
 
-        return publication
-
-    @classmethod
-    def get_payload_for_content(cls, content: Content) -> dict[str, Any]:
-        publication = cls.get_or_create_for_content(content)
+        if publication is None:
+            return {
+                "title": "",
+                "description": "",
+                "tags": [],
+                "video_id": "",
+                "url": "",
+                "status": "draft",
+                "raw_response": None,
+            }
 
         return {
-            "title": publication.title,
-            "description": publication.description,
+            "title": publication.title or "",
+            "description": publication.description or "",
             "tags": cls._safe_list(publication.tags),
-            "video_id": publication.video_id,
-            "url": publication.url,
-            "status": publication.status,
-            "error_message": publication.error_message,
-            "uploaded_at": publication.uploaded_at,
-            "extra": publication.extra or {},
+            "video_id": publication.video_id or "",
+            "url": publication.url or "",
+            "status": publication.status or "draft",
+            "raw_response": getattr(publication, "raw_response", None),
         }
+
+    @classmethod
+    def get_or_create_for_content(cls, content):
+        publication, _ = ContentYouTubePublication.objects.get_or_create(
+            content=content,
+        )
+        return publication
 
     @classmethod
     def update_metadata_for_content(
         cls,
-        content: Content,
-        title: str | None = None,
-        description: str | None = None,
-        tags: list[str] | None = None,
-        sync_legacy_content_fields: bool = True,
-    ) -> ContentYouTubePublication:
+        *,
+        content,
+        title,
+        description,
+        tags,
+    ):
         publication = cls.get_or_create_for_content(content)
 
-        update_fields = ["updated_at"]
+        publication.title = title or ""
+        publication.description = description or ""
+        publication.tags = cls._safe_list(tags)
+        publication.status = publication.status or "draft"
+        publication.save(
+            update_fields=[
+                "title",
+                "description",
+                "tags",
+                "status",
+                "updated_at",
+            ]
+        )
 
-        if title is not None:
-            publication.title = title
-            update_fields.append("title")
+        return publication
 
-        if description is not None:
-            publication.description = description
-            update_fields.append("description")
+    @classmethod
+    def mark_uploading(cls, content):
+        publication = cls.get_or_create_for_content(content)
 
-        if tags is not None:
-            publication.tags = cls._safe_list(tags)
-            update_fields.append("tags")
+        publication.status = "uploading"
+        publication.save(
+            update_fields=[
+                "status",
+                "updated_at",
+            ]
+        )
 
-        publication.status = ContentYouTubePublication.Status.METADATA_GENERATED
-        update_fields.append("status")
+        return publication
 
-        publication.error_message = None
-        update_fields.append("error_message")
+    @classmethod
+    def mark_uploaded(cls, *, content, video_id, response=None):
+        publication = cls.get_or_create_for_content(content)
+
+        publication.video_id = video_id or ""
+        publication.url = cls._build_youtube_url(video_id)
+        publication.status = "uploaded"
+
+        update_fields = [
+            "video_id",
+            "url",
+            "status",
+            "updated_at",
+        ]
+
+        if hasattr(publication, "raw_response"):
+            publication.raw_response = response or {}
+            update_fields.append("raw_response")
 
         publication.save(update_fields=update_fields)
 
-        if sync_legacy_content_fields:
-            cls._sync_legacy_metadata_fields(
-                content=content,
-                title=title,
-                description=description,
-                tags=tags,
-            )
-
         return publication
 
     @classmethod
-    def mark_uploading(
-        cls,
-        content: Content,
-    ) -> ContentYouTubePublication:
+    def mark_failed(cls, content, error_message: str):
         publication = cls.get_or_create_for_content(content)
 
-        publication.status = ContentYouTubePublication.Status.UPLOADING
-        publication.error_message = None
-        publication.save(
-            update_fields=[
-                "status",
-                "error_message",
-                "updated_at",
-            ]
-        )
+        publication.status = "failed"
+
+        update_fields = [
+            "status",
+            "updated_at",
+        ]
+
+        if hasattr(publication, "error_message"):
+            publication.error_message = error_message or ""
+            update_fields.append("error_message")
+
+        publication.save(update_fields=update_fields)
 
         return publication
 
     @classmethod
-    def mark_uploaded(
-        cls,
-        content: Content,
-        video_id: str,
-        response: dict[str, Any] | None = None,
-        sync_legacy_content_fields: bool = True,
-    ) -> ContentYouTubePublication:
+    def clear_for_content(cls, content):
         publication = cls.get_or_create_for_content(content)
 
-        publication.video_id = video_id
-        publication.url = cls._build_youtube_url(video_id)
-        publication.status = ContentYouTubePublication.Status.UPLOADED
-        publication.error_message = None
-        publication.uploaded_at = timezone.now()
+        publication.title = ""
+        publication.description = ""
+        publication.tags = []
+        publication.video_id = ""
+        publication.url = ""
+        publication.status = "draft"
 
-        if response is not None:
-            publication.extra = {
-                **(publication.extra or {}),
-                "last_upload_response": response,
-            }
+        update_fields = [
+            "title",
+            "description",
+            "tags",
+            "video_id",
+            "url",
+            "status",
+            "updated_at",
+        ]
 
-        publication.save(
-            update_fields=[
-                "video_id",
-                "url",
-                "status",
-                "error_message",
-                "uploaded_at",
-                "extra",
-                "updated_at",
-            ]
-        )
+        if hasattr(publication, "raw_response"):
+            publication.raw_response = {}
+            update_fields.append("raw_response")
 
-        if sync_legacy_content_fields:
-            cls._sync_legacy_upload_fields(
-                content=content,
-                video_id=video_id,
-            )
+        if hasattr(publication, "error_message"):
+            publication.error_message = ""
+            update_fields.append("error_message")
 
-        return publication
-
-    @classmethod
-    def mark_failed(
-        cls,
-        content: Content,
-        error_message: str,
-    ) -> ContentYouTubePublication:
-        publication = cls.get_or_create_for_content(content)
-
-        publication.status = ContentYouTubePublication.Status.FAILED
-        publication.error_message = error_message
-        publication.save(
-            update_fields=[
-                "status",
-                "error_message",
-                "updated_at",
-            ]
-        )
+        publication.save(update_fields=update_fields)
 
         return publication
 
     @staticmethod
-    def _initial_status_from_content(content: Content) -> str:
-        if getattr(content, "youtube_video_id", None):
-            return ContentYouTubePublication.Status.UPLOADED
-
-        if getattr(content, "youtube_title", None) or getattr(content, "youtube_description", None):
-            return ContentYouTubePublication.Status.METADATA_GENERATED
-
-        return ContentYouTubePublication.Status.DRAFT
+    def _get_publication(content):
+        try:
+            return content.youtube_publication
+        except ContentYouTubePublication.DoesNotExist:
+            return None
 
     @staticmethod
-    def _build_youtube_url(video_id: str) -> str:
-        return f"https://www.youtube.com/watch?v={video_id}"
+    def _safe_list(value):
+        if value is None:
+            return []
 
-    @classmethod
-    def _sync_legacy_metadata_fields(
-        cls,
-        content: Content,
-        title: str | None = None,
-        description: str | None = None,
-        tags: list[str] | None = None,
-    ) -> None:
-        update_fields = ["updated_at"]
-
-        if title is not None and hasattr(content, "youtube_title"):
-            content.youtube_title = title
-            update_fields.append("youtube_title")
-
-        if description is not None and hasattr(content, "youtube_description"):
-            content.youtube_description = description
-            update_fields.append("youtube_description")
-
-        if tags is not None and hasattr(content, "youtube_tags"):
-            content.youtube_tags = cls._safe_list(tags)
-            update_fields.append("youtube_tags")
-
-        if len(update_fields) > 1:
-            content.save(update_fields=update_fields)
-
-    @staticmethod
-    def _sync_legacy_upload_fields(
-        content: Content,
-        video_id: str,
-    ) -> None:
-        update_fields = ["updated_at"]
-
-        if hasattr(content, "youtube_video_id"):
-            content.youtube_video_id = video_id
-            update_fields.append("youtube_video_id")
-
-        if len(update_fields) > 1:
-            content.save(update_fields=update_fields)
-
-    @staticmethod
-    def _safe_list(value: Any) -> list[Any]:
         if isinstance(value, list):
             return value
 
-        if isinstance(value, str):
-            return [
-                item.strip()
-                for item in value.split(",")
-                if item.strip()
-            ]
-
         return []
+
+    @staticmethod
+    def _build_youtube_url(video_id: str | None) -> str:
+        if not video_id:
+            return ""
+
+        return f"https://www.youtube.com/watch?v={video_id}"

@@ -2,13 +2,17 @@
 
 from rest_framework import serializers
 
-from apps.content.models import (
-    Content,
-)
+from apps.content.models import Content
+from apps.learning.services.learning_data_service import LearningDataService
+from apps.media.services.media_asset_service import MediaAssetService
 from apps.pipelines.serializers import ContentPipelineEventSerializer
-from apps.scripts.serializers import ContentEpisodePlanSerializer, ContentSectionSerializer
-
+from apps.publishing.services.publication_service import YouTubePublicationService
+from apps.scripts.serializers import (
+    ContentEpisodePlanSerializer,
+    ContentSectionSerializer,
+)
 from apps.scripts.services.prompt_engine import PromptEngine
+from apps.scripts.services.script_data_service import ScriptDataService
 
 
 class ContentCreateSerializer(serializers.ModelSerializer):
@@ -68,9 +72,11 @@ class ContentCreateSerializer(serializers.ModelSerializer):
         validated_data.pop("script_only", None)
 
         if not validated_data.get("target_word_count"):
-            validated_data["target_word_count"] = PromptEngine.calculate_target_word_count(
-                duration_minutes=validated_data.get("duration_minutes", 8),
-                level=validated_data.get("level", "A2"),
+            validated_data["target_word_count"] = (
+                PromptEngine.calculate_target_word_count(
+                    duration_minutes=validated_data.get("duration_minutes", 8),
+                    level=validated_data.get("level", "A2"),
+                )
             )
 
         return super().create(validated_data)
@@ -84,10 +90,84 @@ class ManualConversationSubmitSerializer(serializers.Serializer):
     useful_expressions = serializers.ListField(required=False, default=list)
 
 
-class ContentDetailSerializer(serializers.ModelSerializer):
+class ContentArtifactSerializerMixin:
+    """
+    Content üzerindeki legacy artifact alanlarını doğrudan okumamak için
+    serializer seviyesinde domain service-backed accessor sağlar.
+
+    Bu sayede API response backward compatible kalabilir; fakat source of truth
+    Content modelindeki legacy alanlar değil, ilgili domain modelleri olur.
+    """
+
+    def _get_script_payload(self, obj):
+        if not hasattr(obj, "_script_payload_cache"):
+            obj._script_payload_cache = ScriptDataService.get_payload_for_content(obj)
+
+        return obj._script_payload_cache
+
+    def _get_learning_payload(self, obj):
+        if not hasattr(obj, "_learning_payload_cache"):
+            obj._learning_payload_cache = LearningDataService.get_payload_for_content(
+                obj
+            )
+
+        return obj._learning_payload_cache
+
+    def _get_media_payload(self, obj):
+        if not hasattr(obj, "_media_payload_cache"):
+            obj._media_payload_cache = MediaAssetService.get_payload_for_content(obj)
+
+        return obj._media_payload_cache
+
+    def _get_publication_payload(self, obj):
+        if not hasattr(obj, "_publication_payload_cache"):
+            obj._publication_payload_cache = (
+                YouTubePublicationService.get_payload_for_content(obj)
+            )
+
+        return obj._publication_payload_cache
+
+    def _get_dialogue_word_count(self, obj):
+        script_payload = self._get_script_payload(obj)
+        dialogue = script_payload.get("dialogue") or []
+
+        return sum(
+            len((item.get("text") or "").split())
+            for item in dialogue
+            if isinstance(item, dict)
+        )
+
+    def _get_dialogue_item_count(self, obj):
+        script_payload = self._get_script_payload(obj)
+        dialogue = script_payload.get("dialogue") or []
+
+        return len(dialogue)
+
+
+class ContentDetailSerializer(
+    ContentArtifactSerializerMixin,
+    serializers.ModelSerializer,
+):
+    scene = serializers.SerializerMethodField()
+    dialogue = serializers.SerializerMethodField()
     dialogue_word_count = serializers.SerializerMethodField()
     dialogue_item_count = serializers.SerializerMethodField()
     estimated_minutes = serializers.SerializerMethodField()
+    timeline = serializers.SerializerMethodField()
+    manual_conversation_payload = serializers.SerializerMethodField()
+
+    vocabulary = serializers.SerializerMethodField()
+    grammar_notes = serializers.SerializerMethodField()
+    useful_expressions = serializers.SerializerMethodField()
+
+    audio_path = serializers.SerializerMethodField()
+    subtitle_path = serializers.SerializerMethodField()
+    video_path = serializers.SerializerMethodField()
+
+    youtube_title = serializers.SerializerMethodField()
+    youtube_description = serializers.SerializerMethodField()
+    youtube_tags = serializers.SerializerMethodField()
+    youtube_video_id = serializers.SerializerMethodField()
 
     episode_plan = ContentEpisodePlanSerializer(read_only=True)
     sections = ContentSectionSerializer(many=True, read_only=True)
@@ -130,15 +210,17 @@ class ContentDetailSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_scene(self, obj):
+        return self._get_script_payload(obj).get("scene")
+
+    def get_dialogue(self, obj):
+        return self._get_script_payload(obj).get("dialogue") or []
+
     def get_dialogue_word_count(self, obj):
-        return sum(
-            len((item.get("text") or "").split())
-            for item in (obj.dialogue or [])
-            if isinstance(item, dict)
-        )
+        return self._get_dialogue_word_count(obj)
 
     def get_dialogue_item_count(self, obj):
-        return len(obj.dialogue or [])
+        return self._get_dialogue_item_count(obj)
 
     def get_estimated_minutes(self, obj):
         word_count = self.get_dialogue_word_count(obj)
@@ -148,8 +230,47 @@ class ContentDetailSerializer(serializers.ModelSerializer):
 
         return round(word_count / 150, 2)
 
+    def get_timeline(self, obj):
+        return self._get_script_payload(obj).get("timeline") or []
 
-class ContentListSerializer(serializers.ModelSerializer):
+    def get_manual_conversation_payload(self, obj):
+        return self._get_script_payload(obj).get("manual_conversation_payload")
+
+    def get_vocabulary(self, obj):
+        return self._get_learning_payload(obj).get("vocabulary") or []
+
+    def get_grammar_notes(self, obj):
+        return self._get_learning_payload(obj).get("grammar_notes") or []
+
+    def get_useful_expressions(self, obj):
+        return self._get_learning_payload(obj).get("useful_expressions") or []
+
+    def get_audio_path(self, obj):
+        return self._get_media_payload(obj).get("audio_path")
+
+    def get_subtitle_path(self, obj):
+        return self._get_media_payload(obj).get("subtitle_path")
+
+    def get_video_path(self, obj):
+        return self._get_media_payload(obj).get("video_path")
+
+    def get_youtube_title(self, obj):
+        return self._get_publication_payload(obj).get("title")
+
+    def get_youtube_description(self, obj):
+        return self._get_publication_payload(obj).get("description")
+
+    def get_youtube_tags(self, obj):
+        return self._get_publication_payload(obj).get("tags") or []
+
+    def get_youtube_video_id(self, obj):
+        return self._get_publication_payload(obj).get("video_id")
+
+
+class ContentListSerializer(
+    ContentArtifactSerializerMixin,
+    serializers.ModelSerializer,
+):
     dialogue_word_count = serializers.SerializerMethodField()
     section_count = serializers.SerializerMethodField()
 
@@ -173,11 +294,7 @@ class ContentListSerializer(serializers.ModelSerializer):
         ]
 
     def get_dialogue_word_count(self, obj):
-        return sum(
-            len((item.get("text") or "").split())
-            for item in (obj.dialogue or [])
-            if isinstance(item, dict)
-        )
+        return self._get_dialogue_word_count(obj)
 
     def get_section_count(self, obj):
         return obj.sections.count()
