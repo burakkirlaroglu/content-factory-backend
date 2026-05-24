@@ -1,3 +1,5 @@
+# apps/content/models.py
+
 from django.db import models
 
 
@@ -60,11 +62,21 @@ class Content(models.Model):
     title = models.CharField(max_length=255)
     topic = models.CharField(max_length=255)
 
-    language = models.CharField(max_length=20, choices=LANGUAGE_CHOICES)
-    level = models.CharField(max_length=10, choices=LEVEL_CHOICES, default="A2")
+    language = models.CharField(
+        max_length=20,
+        choices=LANGUAGE_CHOICES,
+    )
+    level = models.CharField(
+        max_length=10,
+        choices=LEVEL_CHOICES,
+        default="A2",
+    )
 
     duration_minutes = models.PositiveIntegerField(default=8)
-    target_word_count = models.PositiveIntegerField(null=True, blank=True)
+    target_word_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+    )
 
     # ---------- PIPELINE ----------
     pipeline_type = models.CharField(
@@ -73,38 +85,17 @@ class Content(models.Model):
         default="full_auto",
     )
 
-    # ---------- FINAL AI / MANUAL OUTPUT ----------
-    scene = models.TextField(null=True, blank=True)
-
-    dialogue = models.JSONField(null=True, blank=True)
-    timeline = models.JSONField(null=True, blank=True)
-
-    vocabulary = models.JSONField(null=True, blank=True)
-    grammar_notes = models.JSONField(null=True, blank=True)
-    useful_expressions = models.JSONField(null=True, blank=True)
-
-    # Manuel gönderilen ham/normalize edilmiş conversation payload
-    manual_conversation_payload = models.JSONField(null=True, blank=True)
-
-    # ---------- MEDIA ----------
-    audio_path = models.CharField(max_length=255, null=True, blank=True)
-    subtitle_path = models.CharField(max_length=255, null=True, blank=True)
-    video_path = models.CharField(max_length=255, null=True, blank=True)
-
-    # ---------- YOUTUBE ----------
-    youtube_title = models.CharField(max_length=255, null=True, blank=True)
-    youtube_description = models.TextField(null=True, blank=True)
-    youtube_tags = models.JSONField(null=True, blank=True)
-    youtube_video_id = models.CharField(max_length=255, null=True, blank=True)
-
-    # ---------- SYSTEM ----------
     status = models.CharField(
         max_length=50,
         choices=STATUS_CHOICES,
         default="pending",
     )
-    error_message = models.TextField(null=True, blank=True)
+    error_message = models.TextField(
+        null=True,
+        blank=True,
+    )
 
+    # ---------- SYSTEM ----------
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
