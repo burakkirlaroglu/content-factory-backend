@@ -2,15 +2,9 @@ import pytest
 from unittest.mock import patch
 
 from django.urls import reverse
-from rest_framework.test import APIClient
 
 from apps.content.tests.factories import create_content
 from apps.learning.models import ContentLearningData, ContentLearningPost
-
-
-@pytest.fixture
-def api_client():
-    return APIClient()
 
 
 def create_learning_post(content, **kwargs):
@@ -28,14 +22,14 @@ def create_learning_post(content, **kwargs):
 
 
 @pytest.mark.django_db
-def test_learning_data_creates_from_content(api_client):
+def test_learning_data_creates_from_content(viewer_client):
     content = create_content(
         vocabulary=[{"word": "hello"}],
         grammar_notes=[{"title": "Greeting"}],
         useful_expressions=[{"expression": "How are you?"}],
     )
 
-    response = api_client.get(
+    response = viewer_client.get(
         reverse("content-learning-data", kwargs={"content_id": content.id})
     )
 
@@ -49,7 +43,7 @@ def test_learning_data_creates_from_content(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_data_reuses_existing_record(api_client):
+def test_learning_data_reuses_existing_record(viewer_client):
     content = create_content()
 
     ContentLearningData.objects.create(
@@ -59,7 +53,7 @@ def test_learning_data_reuses_existing_record(api_client):
         useful_expressions=[],
     )
 
-    response = api_client.get(
+    response = viewer_client.get(
         reverse("content-learning-data", kwargs={"content_id": content.id})
     )
 
@@ -69,7 +63,7 @@ def test_learning_data_reuses_existing_record(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_posts_generate_uses_generator(api_client):
+def test_learning_posts_generate_uses_generator(editor_client):
     content = create_content()
 
     generated_post = create_learning_post(
@@ -82,7 +76,7 @@ def test_learning_posts_generate_uses_generator(api_client):
         "apps.learning.views.LearningPostGenerator.generate_for_content",
         return_value=[generated_post],
     ) as mock_generate:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("content-learning-posts-generate", kwargs={"content_id": content.id}),
             {
                 "language_code": "en",
@@ -105,7 +99,7 @@ def test_learning_posts_generate_uses_generator(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_posts_generate_uses_serializer_defaults(api_client):
+def test_learning_posts_generate_uses_serializer_defaults(editor_client):
     content = create_content()
 
     generated_post = create_learning_post(content=content)
@@ -114,7 +108,7 @@ def test_learning_posts_generate_uses_serializer_defaults(api_client):
         "apps.learning.views.LearningPostGenerator.generate_for_content",
         return_value=[generated_post],
     ) as mock_generate:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("content-learning-posts-generate", kwargs={"content_id": content.id}),
             {},
             format="json",
@@ -128,7 +122,7 @@ def test_learning_posts_generate_uses_serializer_defaults(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_posts_list_excludes_archived_posts(api_client):
+def test_learning_posts_list_excludes_archived_posts(viewer_client):
     content = create_content()
 
     visible_post = create_learning_post(
@@ -143,7 +137,7 @@ def test_learning_posts_list_excludes_archived_posts(api_client):
         status=ContentLearningPost.Status.ARCHIVED,
     )
 
-    response = api_client.get(
+    response = viewer_client.get(
         reverse("content-learning-posts", kwargs={"content_id": content.id})
     )
 
@@ -155,11 +149,11 @@ def test_learning_posts_list_excludes_archived_posts(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_post_detail_returns_post(api_client):
+def test_learning_post_detail_returns_post(editor_client):
     content = create_content()
     post = create_learning_post(content=content, title="Detail Post")
 
-    response = api_client.get(
+    response = editor_client.get(
         reverse(
             "content-learning-post-detail",
             kwargs={
@@ -175,14 +169,14 @@ def test_learning_post_detail_returns_post(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_post_patch_updates_status(api_client):
+def test_learning_post_patch_updates_status(editor_client):
     content = create_content()
     post = create_learning_post(
         content=content,
         status=ContentLearningPost.Status.DRAFT,
     )
 
-    response = api_client.patch(
+    response = editor_client.patch(
         reverse(
             "content-learning-post-detail",
             kwargs={
@@ -204,11 +198,11 @@ def test_learning_post_patch_updates_status(api_client):
 
 
 @pytest.mark.django_db
-def test_learning_post_patch_rejects_invalid_status(api_client):
+def test_learning_post_patch_rejects_invalid_status(editor_client):
     content = create_content()
     post = create_learning_post(content=content)
 
-    response = api_client.patch(
+    response = editor_client.patch(
         reverse(
             "content-learning-post-detail",
             kwargs={

@@ -10,11 +10,6 @@ from apps.pipelines.models import ContentPipelineEvent
 from apps.scripts.tests.fixtures import build_valid_manual_conversation_payload
 
 
-@pytest.fixture
-def api_client():
-    return APIClient()
-
-
 def make_mock_task(task_id="test-task-id"):
     task = Mock()
     task.id = task_id
@@ -22,21 +17,21 @@ def make_mock_task(task_id="test-task-id"):
 
 
 @pytest.mark.django_db
-def test_content_list_returns_contents(api_client):
+def test_content_list_returns_contents(viewer_client):
     create_content(title="First Content")
     create_content(title="Second Content")
 
-    response = api_client.get(reverse("content-list"))
+    response = viewer_client.get(reverse("content-list"))
 
     assert response.status_code == 200
     assert len(response.data) == 2
 
 
 @pytest.mark.django_db
-def test_content_detail_returns_content(api_client):
+def test_content_detail_returns_content(viewer_client):
     content = create_content(title="Detail Test")
 
-    response = api_client.get(
+    response = viewer_client.get(
         reverse("content-detail", kwargs={"content_id": content.id})
     )
 
@@ -46,10 +41,10 @@ def test_content_detail_returns_content(api_client):
 
 
 @pytest.mark.django_db
-def test_content_status_returns_content_status(api_client):
+def test_content_status_returns_content_status(viewer_client):
     content = create_content(status="pending")
 
-    response = api_client.get(
+    response = viewer_client.get(
         reverse("content-status", kwargs={"content_id": content.id})
     )
 
@@ -58,7 +53,7 @@ def test_content_status_returns_content_status(api_client):
 
 
 @pytest.mark.django_db
-def test_content_create_manual_conversation_sets_waiting_status(api_client):
+def test_content_create_manual_conversation_sets_waiting_status(editor_client):
     payload = {
         "title": "Manual Content",
         "topic": "Daily English",
@@ -67,7 +62,7 @@ def test_content_create_manual_conversation_sets_waiting_status(api_client):
         "start_pipeline": False,
     }
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("content-create"),
         payload,
         format="json",
@@ -88,7 +83,7 @@ def test_content_create_manual_conversation_sets_waiting_status(api_client):
 
 
 @pytest.mark.django_db
-def test_content_create_full_auto_starts_pipeline(api_client):
+def test_content_create_full_auto_starts_pipeline(editor_client):
     mocked_task = make_mock_task()
 
     payload = {
@@ -103,7 +98,7 @@ def test_content_create_full_auto_starts_pipeline(api_client):
         "apps.content.services.content_creation_service.run_content_pipeline",
         return_value=mocked_task,
     ) as mock_run_pipeline:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("content-create"),
             payload,
             format="json",
@@ -118,10 +113,10 @@ def test_content_create_full_auto_starts_pipeline(api_client):
 
 
 @pytest.mark.django_db
-def test_content_generate_script_rejects_manual_conversation_content(api_client):
+def test_content_generate_script_rejects_manual_conversation_content(editor_client):
     content = create_content(pipeline_type="manual_conversation")
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("content-generate-script", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -132,7 +127,7 @@ def test_content_generate_script_rejects_manual_conversation_content(api_client)
 
 
 @pytest.mark.django_db
-def test_content_generate_script_runs_dialogue_service(api_client):
+def test_content_generate_script_runs_dialogue_service(editor_client):
     content = create_content(pipeline_type="full_auto")
 
     mocked_result = {
@@ -147,7 +142,7 @@ def test_content_generate_script_runs_dialogue_service(api_client):
         "apps.content.views.DialogueService.generate",
         return_value=mocked_result,
     ) as mock_generate:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("content-generate-script", kwargs={"content_id": content.id}),
             {},
             format="json",
@@ -162,10 +157,10 @@ def test_content_generate_script_runs_dialogue_service(api_client):
 
 
 @pytest.mark.django_db
-def test_content_start_pipeline_rejects_manual_conversation_content(api_client):
+def test_content_start_pipeline_rejects_manual_conversation_content(editor_client):
     content = create_content(pipeline_type="manual_conversation")
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("content-start-pipeline", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -176,7 +171,7 @@ def test_content_start_pipeline_rejects_manual_conversation_content(api_client):
 
 
 @pytest.mark.django_db
-def test_content_start_pipeline_runs_task(api_client):
+def test_content_start_pipeline_runs_task(editor_client):
     content = create_content(pipeline_type="full_auto")
     mocked_task = make_mock_task()
 
@@ -184,7 +179,7 @@ def test_content_start_pipeline_runs_task(api_client):
         "apps.content.views.run_content_pipeline",
         return_value=mocked_task,
     ) as mock_run_pipeline:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("content-start-pipeline", kwargs={"content_id": content.id}),
             {},
             format="json",
@@ -198,11 +193,11 @@ def test_content_start_pipeline_runs_task(api_client):
 
 
 @pytest.mark.django_db
-def test_manual_conversation_submit_rejects_non_manual_content(api_client):
+def test_manual_conversation_submit_rejects_non_manual_content(editor_client):
     content = create_content(pipeline_type="full_auto")
     payload = build_valid_manual_conversation_payload()
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("manual-conversation-submit", kwargs={"content_id": content.id}),
         payload,
         format="json",
@@ -215,7 +210,7 @@ def test_manual_conversation_submit_rejects_non_manual_content(api_client):
 
 
 @pytest.mark.django_db
-def test_manual_conversation_submit_queues_task(api_client):
+def test_manual_conversation_submit_queues_task(editor_client):
     content = create_content(pipeline_type="manual_conversation")
     payload = build_valid_manual_conversation_payload()
     mocked_task = make_mock_task()
@@ -224,7 +219,7 @@ def test_manual_conversation_submit_queues_task(api_client):
         "apps.content.views.apply_manual_conversation.delay",
         return_value=mocked_task,
     ) as mock_delay:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("manual-conversation-submit", kwargs={"content_id": content.id}),
             payload,
             format="json",
@@ -239,10 +234,10 @@ def test_manual_conversation_submit_queues_task(api_client):
 
 
 @pytest.mark.django_db
-def test_manual_conversation_start_pipeline_rejects_non_manual_content(api_client):
+def test_manual_conversation_start_pipeline_rejects_non_manual_content(editor_client):
     content = create_content(pipeline_type="full_auto")
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -255,14 +250,14 @@ def test_manual_conversation_start_pipeline_rejects_non_manual_content(api_clien
 
 
 @pytest.mark.django_db
-def test_manual_conversation_start_pipeline_requires_dialogue(api_client):
+def test_manual_conversation_start_pipeline_requires_dialogue(editor_client):
     content = create_content(
         pipeline_type="manual_conversation",
         scene="Podcast studio",
         dialogue=None,
     )
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -276,7 +271,7 @@ def test_manual_conversation_start_pipeline_requires_dialogue(api_client):
 
 
 @pytest.mark.django_db
-def test_manual_conversation_start_pipeline_requires_scene(api_client):
+def test_manual_conversation_start_pipeline_requires_scene(editor_client):
     payload = build_valid_manual_conversation_payload()
 
     content = create_content(
@@ -285,7 +280,7 @@ def test_manual_conversation_start_pipeline_requires_scene(api_client):
         dialogue=payload["dialogue"],
     )
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -298,7 +293,7 @@ def test_manual_conversation_start_pipeline_requires_scene(api_client):
 
 
 @pytest.mark.django_db
-def test_manual_conversation_start_pipeline_runs_task(api_client):
+def test_manual_conversation_start_pipeline_runs_task(editor_client):
     payload = build_valid_manual_conversation_payload()
 
     content = create_content(
@@ -313,7 +308,7 @@ def test_manual_conversation_start_pipeline_runs_task(api_client):
         "apps.content.views.run_manual_conversation_pipeline",
         return_value=mocked_task,
     ) as mock_run_pipeline:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("manual-conversation-start-pipeline", kwargs={"content_id": content.id}),
             {},
             format="json",
@@ -328,10 +323,10 @@ def test_manual_conversation_start_pipeline_runs_task(api_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_requires_done_content(api_client):
+def test_youtube_upload_requires_done_content(editor_client):
     content = create_content(status="pending", video_path="videos/test.mp4")
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("content-youtube-upload", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -342,10 +337,10 @@ def test_youtube_upload_requires_done_content(api_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_requires_video_path(api_client):
+def test_youtube_upload_requires_video_path(editor_client):
     content = create_content(status="done", video_path=None)
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("content-youtube-upload", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -356,14 +351,14 @@ def test_youtube_upload_requires_video_path(api_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_rejects_already_uploaded_content(api_client):
+def test_youtube_upload_rejects_already_uploaded_content(editor_client):
     content = create_content(
         status="done",
         video_path="videos/test.mp4",
         youtube_video_id="youtube-123",
     )
 
-    response = api_client.post(
+    response = editor_client.post(
         reverse("content-youtube-upload", kwargs={"content_id": content.id}),
         {},
         format="json",
@@ -375,7 +370,7 @@ def test_youtube_upload_rejects_already_uploaded_content(api_client):
 
 
 @pytest.mark.django_db
-def test_youtube_upload_queues_task(api_client):
+def test_youtube_upload_queues_task(editor_client):
     content = create_content(
         status="done",
         video_path="videos/test.mp4",
@@ -388,7 +383,7 @@ def test_youtube_upload_queues_task(api_client):
         "apps.content.views.upload_to_youtube.delay",
         return_value=mocked_task,
     ) as mock_delay:
-        response = api_client.post(
+        response = editor_client.post(
             reverse("content-youtube-upload", kwargs={"content_id": content.id}),
             {},
             format="json",

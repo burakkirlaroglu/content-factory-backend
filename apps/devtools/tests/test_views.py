@@ -2,16 +2,10 @@ import pytest
 from unittest.mock import patch
 
 from django.urls import reverse
-from rest_framework.test import APIClient
-
-
-@pytest.fixture
-def api_client():
-    return APIClient()
 
 
 @pytest.mark.django_db
-def test_devtools_infra_endpoint_returns_service_data(api_client):
+def test_devtools_infra_endpoint_returns_service_data(admin_client):
     mocked_data = {
         "postgresql": {
             "status": "ok",
@@ -60,10 +54,10 @@ def test_devtools_infra_endpoint_returns_service_data(api_client):
     }
 
     with patch(
-        "apps.devtools.views.InfraStatusService.get_status",
-        return_value=mocked_data,
+            "apps.devtools.views.InfraStatusService.get_status",
+            return_value=mocked_data,
     ) as mock_get_status:
-        response = api_client.get(reverse("devtools-infra"))
+        response = admin_client.get(reverse("devtools-infra"))
 
     assert response.status_code == 200
     assert response.data == mocked_data
@@ -72,7 +66,7 @@ def test_devtools_infra_endpoint_returns_service_data(api_client):
 
 
 @pytest.mark.django_db
-def test_devtools_infra_endpoint_returns_error_payload_from_service(api_client):
+def test_devtools_infra_endpoint_returns_error_payload_from_service(admin_client):
     mocked_data = {
         "postgresql": {
             "status": "error",
@@ -89,10 +83,10 @@ def test_devtools_infra_endpoint_returns_error_payload_from_service(api_client):
     }
 
     with patch(
-        "apps.devtools.views.InfraStatusService.get_status",
-        return_value=mocked_data,
+            "apps.devtools.views.InfraStatusService.get_status",
+            return_value=mocked_data,
     ):
-        response = api_client.get(reverse("devtools-infra"))
+        response = admin_client.get(reverse("devtools-infra"))
 
     assert response.status_code == 200
     assert response.data["postgresql"]["status"] == "error"
