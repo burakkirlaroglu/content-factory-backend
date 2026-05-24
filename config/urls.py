@@ -14,4 +14,5 @@ urlpatterns = [
     path("api/", include("apps.publishing.urls")),
     path("api/devtools/", include("apps.devtools.urls")),
     path("api/", include("apps.settings.urls")),
+    path("api/auth/", include("apps.accounts.urls")),
 ]
