@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import CanGenerateContent, CanViewContent
+from apps.accounts.throttles import ReadRateThrottle, GenerationRateThrottle
 from apps.content.models import Content
 from apps.learning.models import ContentLearningData, ContentLearningPost
 from apps.learning.serializers import (
@@ -18,6 +19,7 @@ from apps.learning.services.learning_post_generator import LearningPostGenerator
 
 class ContentLearningDataAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -36,6 +38,7 @@ class ContentLearningDataAPIView(APIView):
 
 class ContentLearningPostsGenerateAPIView(APIView):
     permission_classes = [CanGenerateContent]
+    throttle_classes = [GenerationRateThrottle]
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -63,6 +66,7 @@ class ContentLearningPostsGenerateAPIView(APIView):
 
 class ContentLearningPostsAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -86,6 +90,7 @@ class ContentLearningPostsAPIView(APIView):
 
 class ContentLearningPostDetailAPIView(APIView):
     permission_classes = [CanViewContent, CanGenerateContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id, learning_post_id):
         post = get_object_or_404(
             ContentLearningPost,

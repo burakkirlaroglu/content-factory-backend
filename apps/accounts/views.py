@@ -10,10 +10,12 @@ from apps.accounts.serializers import (
     LoginSerializer,
     serialize_auth_user,
 )
+from apps.accounts.throttles import LoginRateThrottle
 
 
 class LoginAPIView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [LoginRateThrottle]
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data)

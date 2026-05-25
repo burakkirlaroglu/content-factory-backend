@@ -38,10 +38,17 @@ from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.publishing.services.publication_service import YouTubePublicationService
 from apps.scripts.services.dialogue_service import DialogueService
 from apps.scripts.services.script_data_service import ScriptDataService
+from apps.accounts.throttles import (
+    AdminActionRateThrottle,
+    ExpensiveGenerationRateThrottle,
+    GenerationRateThrottle,
+    ReadRateThrottle,
+)
 
 
 class ContentCreateAPIView(APIView):
     permission_classes = [CanGenerateContent]
+    throttle_classes = [GenerationRateThrottle]
 
     def post(self, request):
         serializer = ContentCreateSerializer(data=request.data)
@@ -70,6 +77,7 @@ class ContentCreateAPIView(APIView):
 
 class ContentListAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
 
     def get(self, request):
         queryset = Content.objects.all().order_by("-created_at")
@@ -80,6 +88,7 @@ class ContentListAPIView(APIView):
 
 class ContentDetailAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
 
     def get(self, request, content_id):
         content = get_object_or_404(
@@ -96,6 +105,7 @@ class ContentDetailAPIView(APIView):
 
 class ContentStatusAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
 
     def get(self, request, content_id):
         content = get_object_or_404(
@@ -112,6 +122,7 @@ class ContentStatusAPIView(APIView):
 
 class ContentScriptGenerateAPIView(APIView):
     permission_classes = [CanGenerateContent]
+    throttle_classes = [ExpensiveGenerationRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -152,6 +163,7 @@ class ContentPipelineStartAPIView(APIView):
     """
 
     permission_classes = [CanGenerateContent]
+    throttle_classes = [ExpensiveGenerationRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -180,6 +192,7 @@ class ManualConversationSubmitAPIView(APIView):
     """
 
     permission_classes = [CanGenerateContent]
+    throttle_classes = [GenerationRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -220,6 +233,7 @@ class ManualConversationPipelineStartAPIView(APIView):
     """
 
     permission_classes = [CanGenerateContent]
+    throttle_classes = [GenerationRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -264,6 +278,7 @@ class ContentYouTubeUploadStartAPIView(APIView):
     """
 
     permission_classes = [IsAdminRole]
+    throttle_classes = [AdminActionRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)

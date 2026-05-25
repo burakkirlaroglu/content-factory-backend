@@ -114,6 +114,14 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login": "10/min",
+        "read": "120/min",
+        "generation": "20/hour",
+        "expensive_generation": "5/hour",
+        "admin_action": "30/hour",
+        "devtools": "60/min",
+    },
 }
 
 from datetime import timedelta
