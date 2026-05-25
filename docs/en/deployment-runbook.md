@@ -157,7 +157,8 @@ make prod-check
 
 ### 5. Run migrations
 
-If migrations are not already handled by the web startup command:
+Migrations are not executed automatically on web container startup.
+Run migrations explicitly during deployment.
 
 ```bash
 make prod-migrate

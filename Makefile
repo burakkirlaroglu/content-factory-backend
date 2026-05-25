@@ -54,5 +54,14 @@ prod-collectstatic:
 prod-check:
 	$(COMPOSE_PROD) --env-file .env.prod exec web python manage.py check
 
+prod-createsuperuser:
+	$(COMPOSE_PROD) --env-file .env.prod exec web python manage.py createsuperuser
+
 prod-shell:
 	$(COMPOSE_PROD) --env-file .env.prod exec web python manage.py shell
+
+prod-migrate-run:
+	$(COMPOSE_PROD) --env-file .env.prod run --rm web python manage.py migrate
+
+prod-collectstatic-run:
+	$(COMPOSE_PROD) --env-file .env.prod run --rm web python manage.py collectstatic --noinput

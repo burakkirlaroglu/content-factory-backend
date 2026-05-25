@@ -157,7 +157,8 @@ make prod-check
 
 ### 5. Migration çalıştır
 
-Eğer migration web startup komutu içinde yapılmıyorsa:
+Migration web container startup sırasında otomatik çalıştırılmaz.
+Deploy sırasında bilinçli olarak ayrıca çalıştırılmalıdır.
 
 ```bash
 make prod-migrate

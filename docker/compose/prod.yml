@@ -5,9 +5,7 @@ services:
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.prod
     command: >
-      sh -c "python manage.py migrate &&
-             python manage.py collectstatic --noinput &&
-             gunicorn --bind=0.0.0.0:8000 --workers=${GUNICORN_WORKERS:-3} --timeout=${GUNICORN_TIMEOUT:-180} --access-logfile=- --error-logfile=- config.wsgi:application"
+      sh -c "gunicorn --bind=0.0.0.0:8000 --workers=${GUNICORN_WORKERS:-3} --timeout=${GUNICORN_TIMEOUT:-180} --access-logfile=- --error-logfile=- config.wsgi:application"
 
   celery-default:
     env_file:
