@@ -4,13 +4,16 @@ import logging
 
 from django.db import transaction
 
+from apps.content.constants import ContentStatus, PipelineStep
 from apps.content.models import Content
 from apps.content.services.status_service import ContentStatusService
 from apps.media.services.audio_service import AudioService
+from apps.media.services.file_output_guard import FileOutputGuard
 from apps.media.services.media_asset_service import MediaAssetService
 from apps.media.services.subtitle_service import SubtitleService
 from apps.media.services.video_service import VideoService
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
+from apps.pipelines.services.pipeline_state_service import PipelineStateService
 from apps.publishing.services.metadata_service import MetadataService
 from apps.publishing.services.publication_service import YouTubePublicationService
 from apps.scripts.services.dialogue_service import DialogueService
@@ -20,9 +23,6 @@ from apps.scripts.services.manual_conversation_service import (
 )
 from apps.scripts.services.script_data_service import ScriptDataService
 from apps.scripts.services.timeline_service import TimelineService
-
-from apps.content.constants import ContentStatus, PipelineStep
-from apps.pipelines.services.pipeline_state_service import PipelineStateService
 from config.celery_task_decorators import (
     audio_task,
     default_task,
@@ -237,6 +237,30 @@ def schedule_continue_pipeline(content_id: int) -> None:
     from apps.pipelines.tasks import continue_pipeline
 
     continue_pipeline.delay(content_id)
+
+
+def media_file_exists(path: str | None) -> bool:
+    return FileOutputGuard.exists_and_not_empty(path)
+
+
+def add_missing_file_event(
+    *,
+    content_id: int,
+    status: str,
+    label: str,
+    path: str | None,
+):
+    add_pipeline_event(
+        content_id=content_id,
+        status=status,
+        message=(
+            f"{label} path exists in DB but the physical file is missing or empty. "
+            f"Regenerating {label.lower()}."
+        ),
+        metadata={
+            "path": path,
+        },
+    )
 
 
 # ---------------------------------------------------------------------
@@ -471,18 +495,28 @@ def generate_audio(self, content_id: int):
         script_payload = get_script_payload(content)
         media_payload = get_media_payload(content)
 
-        if media_payload.get("audio_path"):
+        existing_audio_path = media_payload.get("audio_path")
+
+        if existing_audio_path and media_file_exists(existing_audio_path):
             add_pipeline_event(
                 content_id=content_id,
                 status="audio_skipped",
-                message="Audio already exists. Skipping audio generation.",
+                message="Audio file already exists. Skipping audio generation.",
                 metadata={
-                    "audio_path": media_payload["audio_path"],
+                    "audio_path": existing_audio_path,
                 },
             )
 
             schedule_continue_pipeline(content_id)
             return content_id
+
+        if existing_audio_path and not media_file_exists(existing_audio_path):
+            add_missing_file_event(
+                content_id=content_id,
+                status="audio_missing_file",
+                label="Audio",
+                path=existing_audio_path,
+            )
 
         if not state.audio_approved:
             PipelineStateService.mark_waiting_audio_approval(content)
@@ -498,6 +532,11 @@ def generate_audio(self, content_id: int):
         )
 
         audio_path = AudioService.generate(content)
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            audio_path,
+            label="Generated audio",
+        )
 
         media_asset = MediaAssetService.update_for_content(
             content=content,
@@ -541,23 +580,38 @@ def generate_subtitle(self, content_id: int):
         media_payload = get_media_payload(content)
         script_payload = get_script_payload(content)
 
-        if media_payload.get("subtitle_path"):
+        existing_subtitle_path = media_payload.get("subtitle_path")
+
+        if existing_subtitle_path and media_file_exists(existing_subtitle_path):
             add_pipeline_event(
                 content_id=content_id,
                 status="subtitle_skipped",
-                message="Subtitle already exists. Skipping subtitle generation.",
+                message="Subtitle file already exists. Skipping subtitle generation.",
                 metadata={
-                    "subtitle_path": media_payload["subtitle_path"],
+                    "subtitle_path": existing_subtitle_path,
                 },
             )
 
             schedule_continue_pipeline(content_id)
             return content_id
 
+        if existing_subtitle_path and not media_file_exists(existing_subtitle_path):
+            add_missing_file_event(
+                content_id=content_id,
+                status="subtitle_missing_file",
+                label="Subtitle",
+                path=existing_subtitle_path,
+            )
+
         audio_path = media_payload.get("audio_path")
 
         if not audio_path:
             raise ValueError("Cannot generate subtitle because audio_path is empty.")
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            audio_path,
+            label="Audio required for subtitle generation",
+        )
 
         if not script_payload["timeline"]:
             raise ValueError("Cannot generate subtitle because timeline is empty.")
@@ -572,6 +626,11 @@ def generate_subtitle(self, content_id: int):
         )
 
         subtitle_path = SubtitleService.generate(content)
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            subtitle_path,
+            label="Generated subtitle",
+        )
 
         media_asset = MediaAssetService.update_for_content(
             content=content,
@@ -613,18 +672,28 @@ def render_video(self, content_id: int):
         content = get_content(content_id)
         media_payload = get_media_payload(content)
 
-        if media_payload.get("video_path"):
+        existing_video_path = media_payload.get("video_path")
+
+        if existing_video_path and media_file_exists(existing_video_path):
             add_pipeline_event(
                 content_id=content_id,
                 status="video_skipped",
-                message="Video already exists. Skipping video render.",
+                message="Video file already exists. Skipping video render.",
                 metadata={
-                    "video_path": media_payload["video_path"],
+                    "video_path": existing_video_path,
                 },
             )
 
             schedule_continue_pipeline(content_id)
             return content_id
+
+        if existing_video_path and not media_file_exists(existing_video_path):
+            add_missing_file_event(
+                content_id=content_id,
+                status="video_missing_file",
+                label="Video",
+                path=existing_video_path,
+            )
 
         audio_path = media_payload.get("audio_path")
         subtitle_path = media_payload.get("subtitle_path")
@@ -634,6 +703,16 @@ def render_video(self, content_id: int):
 
         if not subtitle_path:
             raise ValueError("Cannot render video because subtitle_path is empty.")
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            audio_path,
+            label="Audio required for video render",
+        )
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            subtitle_path,
+            label="Subtitle required for video render",
+        )
 
         add_pipeline_event(
             content_id=content_id,
@@ -646,6 +725,11 @@ def render_video(self, content_id: int):
         )
 
         video_path = VideoService.render(content)
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            video_path,
+            label="Generated video",
+        )
 
         media_asset = MediaAssetService.update_for_content(
             content=content,
@@ -763,6 +847,11 @@ def upload_to_youtube(self, content_id: int):
 
         if not video_path:
             raise ValueError("Cannot upload to YouTube because video_path is empty.")
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            video_path,
+            label="Video required for YouTube upload",
+        )
 
         publication = YouTubePublicationService.mark_uploading(content)
 
