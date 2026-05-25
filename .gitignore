@@ -2,7 +2,8 @@
 .env
 *.env
 .env.*
-!.env.example
+!.env.local.example
+!.env.prod.example
 
 # Python
 __pycache__/
