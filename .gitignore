@@ -45,6 +45,11 @@ staticfiles/
 
 # Backups
 backups/
+*.dump
+*.sql
+*.tar.gz
+.env.prod
+.env.local
 
 # YouTube OAuth secrets/tokens
 config/youtube/client_secret.json
