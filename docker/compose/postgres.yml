@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-content_factory}
+      POSTGRES_USER: ${POSTGRES_USER:-content_factory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-content_factory}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-content_factory} -d ${POSTGRES_DB:-content_factory}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5

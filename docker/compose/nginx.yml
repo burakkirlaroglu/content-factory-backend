@@ -1,0 +1,17 @@
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      # HTTPS aşamasında açacağız:
+      # - "443:443"
+    volumes:
+      - ../../deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - staticfiles:/app/staticfiles:ro
+      - media_files:/app/media:ro
+      - output_files:/app/outputs:ro
+    networks:
+      - public_net

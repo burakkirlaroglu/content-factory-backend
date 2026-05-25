@@ -1,0 +1,17 @@
+name: content-factory
+
+networks:
+  public_net:
+  internal_net:
+    internal: true
+  data_net:
+    internal: true
+
+volumes:
+  postgres_data:
+    external: true
+    name: content_factory_postgres_data
+  redis_data:
+  staticfiles:
+  media_files:
+  output_files:

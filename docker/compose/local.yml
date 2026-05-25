@@ -1,0 +1,70 @@
+services:
+  web:
+    env_file:
+      - ../../.env.local
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../..:/app
+      - staticfiles:/app/staticfiles
+      - media_files:/app/media
+      - output_files:/app/outputs
+    command: >
+      sh -c "python manage.py migrate &&
+             python manage.py runserver 0.0.0.0:8000"
+
+  celery-default:
+    env_file:
+      - ../../.env.local
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+    volumes:
+      - ../..:/app
+      - staticfiles:/app/staticfiles
+      - media_files:/app/media
+      - output_files:/app/outputs
+
+  celery-llm:
+    env_file:
+      - ../../.env.local
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+    volumes:
+      - ../..:/app
+      - staticfiles:/app/staticfiles
+      - media_files:/app/media
+      - output_files:/app/outputs
+
+  celery-audio:
+    env_file:
+      - ../../.env.local
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+    volumes:
+      - ../..:/app
+      - staticfiles:/app/staticfiles
+      - media_files:/app/media
+      - output_files:/app/outputs
+
+  celery-video:
+    env_file:
+      - ../../.env.local
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.local
+    volumes:
+      - ../..:/app
+      - staticfiles:/app/staticfiles
+      - media_files:/app/media
+      - output_files:/app/outputs
+
+  db:
+    env_file:
+      - ../../.env.local
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"

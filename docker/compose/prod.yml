@@ -1,0 +1,50 @@
+services:
+  web:
+    env_file:
+      - ../../.env.prod
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+    command: >
+      sh -c "python manage.py migrate &&
+             python manage.py collectstatic --noinput &&
+             gunicorn config.wsgi:application
+             --bind 0.0.0.0:8000
+             --workers ${GUNICORN_WORKERS:-3}
+             --timeout ${GUNICORN_TIMEOUT:-180}
+             --access-logfile -
+             --error-logfile -"
+
+  celery-default:
+    env_file:
+      - ../../.env.prod
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+    command: celery -A config worker -Q default -n default@%h --loglevel=INFO --concurrency=${CELERY_DEFAULT_CONCURRENCY:-2}
+
+  celery-llm:
+    env_file:
+      - ../../.env.prod
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+    command: celery -A config worker -Q llm -n llm@%h --loglevel=INFO --concurrency=${CELERY_LLM_CONCURRENCY:-1}
+
+  celery-audio:
+    env_file:
+      - ../../.env.prod
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+    command: celery -A config worker -Q audio -n audio@%h --loglevel=INFO --concurrency=${CELERY_AUDIO_CONCURRENCY:-1}
+
+  celery-video:
+    env_file:
+      - ../../.env.prod
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+    command: celery -A config worker -Q video -n video@%h --loglevel=INFO --concurrency=${CELERY_VIDEO_CONCURRENCY:-1}
+
+  db:
+    env_file:
+      - ../../.env.prod
+
+  redis:
+    # Redis prod için şimdilik internal kalıyor.
