@@ -1,0 +1,275 @@
+# config/settings/base.py
+
+import os
+from datetime import timedelta
+from pathlib import Path
+
+from config.celery_queues import CeleryQueue
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+# ---------------------------------------------------------------------
+# Core
+# ---------------------------------------------------------------------
+
+SECRET_KEY = os.getenv("SECRET_KEY", "")
+
+DEBUG = False
+
+ALLOWED_HOSTS = []
+
+CSRF_TRUSTED_ORIGINS = []
+
+CORS_ALLOWED_ORIGINS = []
+
+
+# ---------------------------------------------------------------------
+# Applications
+# ---------------------------------------------------------------------
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+
+    # Third-party
+    "rest_framework",
+    "rest_framework.authtoken",
+    "corsheaders",
+
+    # Local apps
+    "apps.accounts.apps.AccountsConfig",
+    "apps.content",
+    "apps.learning.apps.LearningConfig",
+    "apps.short.apps.ShortConfig",
+    "apps.scripts.apps.ScriptsConfig",
+    "apps.pipelines.apps.PipelinesConfig",
+    "apps.media.apps.MediaConfig",
+    "apps.publishing.apps.PublishingConfig",
+    "apps.devtools",
+    "apps.settings",
+    "apps.analytics",
+]
+
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+
+ROOT_URLCONF = "config.urls"
+
+WSGI_APPLICATION = "config.wsgi.application"
+
+ASGI_APPLICATION = "config.asgi.application"
+
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+
+# ---------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------
+
+DATABASES = {
+    "default": {
+        "ENGINE": os.getenv(
+            "DATABASE_ENGINE",
+            "django.db.backends.postgresql",
+        ),
+        "NAME": os.getenv("POSTGRES_DB", "content_factory"),
+        "USER": os.getenv("POSTGRES_USER", "content_factory"),
+        "PASSWORD": os.getenv("POSTGRES_PASSWORD", "content_factory"),
+        "HOST": os.getenv("POSTGRES_HOST", "db"),
+        "PORT": os.getenv("POSTGRES_PORT", "5432"),
+    }
+}
+
+
+# ---------------------------------------------------------------------
+# Django REST Framework
+# ---------------------------------------------------------------------
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
+        "rest_framework.authentication.TokenAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login": os.getenv("THROTTLE_AUTH_LOGIN", "10/min"),
+        "read": os.getenv("THROTTLE_READ", "120/min"),
+        "generation": os.getenv("THROTTLE_GENERATION", "20/hour"),
+        "expensive_generation": os.getenv(
+            "THROTTLE_EXPENSIVE_GENERATION",
+            "5/hour",
+        ),
+        "admin_action": os.getenv("THROTTLE_ADMIN_ACTION", "30/hour"),
+        "devtools": os.getenv("THROTTLE_DEVTOOLS", "60/min"),
+    },
+}
+
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(
+        hours=int(os.getenv("JWT_ACCESS_TOKEN_HOURS", "12"))
+    ),
+    "REFRESH_TOKEN_LIFETIME": timedelta(
+        days=int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "7"))
+    ),
+}
+
+
+# ---------------------------------------------------------------------
+# Password validation
+# ---------------------------------------------------------------------
+
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "UserAttributeSimilarityValidator"
+        ),
+    },
+    {
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "MinimumLengthValidator"
+        ),
+    },
+    {
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "CommonPasswordValidator"
+        ),
+    },
+    {
+        "NAME": (
+            "django.contrib.auth.password_validation."
+            "NumericPasswordValidator"
+        ),
+    },
+]
+
+
+# ---------------------------------------------------------------------
+# Internationalization
+# ---------------------------------------------------------------------
+
+LANGUAGE_CODE = "en-us"
+
+TIME_ZONE = os.getenv("TIME_ZONE", "UTC")
+
+USE_I18N = True
+
+USE_TZ = True
+
+
+# ---------------------------------------------------------------------
+# Static / Media
+# ---------------------------------------------------------------------
+
+STATIC_URL = "/static/"
+STATIC_ROOT = os.getenv("STATIC_ROOT", str(BASE_DIR / "staticfiles"))
+
+MEDIA_URL = "/media/"
+MEDIA_ROOT = os.getenv("MEDIA_ROOT", str(BASE_DIR / "media"))
+
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+
+# ---------------------------------------------------------------------
+# Celery
+# ---------------------------------------------------------------------
+
+CELERY_BROKER_URL = os.getenv(
+    "CELERY_BROKER_URL",
+    "redis://redis:6379/0",
+)
+CELERY_RESULT_BACKEND = os.getenv(
+    "CELERY_RESULT_BACKEND",
+    "redis://redis:6379/0",
+)
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = TIME_ZONE
+
+CELERY_TASK_DEFAULT_QUEUE = CeleryQueue.DEFAULT
+
+DEVTOOLS_CELERY_QUEUES = [
+    CeleryQueue.DEFAULT,
+    CeleryQueue.LLM,
+    CeleryQueue.AUDIO,
+    CeleryQueue.VIDEO,
+]
+
+
+# ---------------------------------------------------------------------
+# External services
+# ---------------------------------------------------------------------
+
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
+ELEVEN_VOICE_EMMA = os.getenv("ELEVEN_VOICE_EMMA")
+ELEVEN_VOICE_DAVID = os.getenv("ELEVEN_VOICE_DAVID")
+
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+
+
+# ---------------------------------------------------------------------
+# Video generation settings
+# ---------------------------------------------------------------------
+
+INTRO_DURATION_SECONDS = float(os.getenv("INTRO_DURATION_SECONDS", "5.0"))
+SPEECH_START_OFFSET_SECONDS = float(
+    os.getenv("SPEECH_START_OFFSET_SECONDS", "5.0")
+)
+OUTRO_DURATION_SECONDS = float(os.getenv("OUTRO_DURATION_SECONDS", "6.0"))
+
+
+# ---------------------------------------------------------------------
+# YouTube OAuth
+# ---------------------------------------------------------------------
+
+YOUTUBE_CLIENT_SECRET_FILE = Path(
+    os.getenv(
+        "YOUTUBE_CLIENT_SECRET_FILE",
+        str(BASE_DIR / "config" / "youtube" / "client_secret.json"),
+    )
+)
+
+YOUTUBE_TOKEN_FILE = Path(
+    os.getenv(
+        "YOUTUBE_TOKEN_FILE",
+        str(BASE_DIR / "config" / "youtube" / "token.json"),
+    )
+)
