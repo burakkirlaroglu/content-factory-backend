@@ -20,6 +20,7 @@ services:
       redis:
         condition: service_healthy
     networks:
+      - public_net
       - data_net
     command: celery -A config worker -Q default -n default@%h --loglevel=INFO --concurrency=2
 
@@ -44,6 +45,7 @@ services:
       redis:
         condition: service_healthy
     networks:
+      - public_net
       - data_net
     command: celery -A config worker -Q llm -n llm@%h --loglevel=INFO --concurrency=1
 
@@ -68,6 +70,7 @@ services:
       redis:
         condition: service_healthy
     networks:
+      - public_net
       - data_net
     command: celery -A config worker -Q audio -n audio@%h --loglevel=INFO --concurrency=1
 
@@ -92,5 +95,6 @@ services:
       redis:
         condition: service_healthy
     networks:
+      - public_net
       - data_net
     command: celery -A config worker -Q video -n video@%h --loglevel=INFO --concurrency=1
