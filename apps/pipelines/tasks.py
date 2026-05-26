@@ -21,100 +21,189 @@ def continue_pipeline(self, content_id: int):
     """
     DB-backed pipeline orchestrator.
 
-    Bu task ağır iş yapmaz.
-    Sadece mevcut DB state'e bakar ve sıradaki step task'ını tetikler.
+    This task does not perform heavy work.
+    It reads the current DB-backed pipeline state and schedules the next step task.
     """
 
-    content = Content.objects.get(id=content_id)
+    task_id = getattr(self.request, "id", None)
 
-    with transaction.atomic():
-        # Aynı content için iki orchestrator aynı anda karar vermesin.
-        ContentPipelineState.objects.select_for_update().get_or_create(
-            content=content,
-        )
+    logger.info(
+        "Pipeline orchestrator started task=continue_pipeline task_id=%s content_id=%s",
+        task_id,
+        content_id,
+    )
 
-        decision = PipelineOrchestratorService.decide_next_step(content)
+    try:
+        content = Content.objects.get(id=content_id)
 
-        PipelineStateService.add_event(
-            content=content,
-            status="pipeline_decision",
-            message=f"Next pipeline step: {decision.step}",
-            metadata={
-                "step": decision.step,
-                "should_schedule_task": decision.should_schedule_task,
-                "reason": decision.reason,
-            },
-        )
+        with transaction.atomic():
+            # Aynı content için iki orchestrator aynı anda karar vermesin.
+            ContentPipelineState.objects.select_for_update().get_or_create(
+                content=content,
+            )
 
-        if not decision.should_schedule_task:
-            if decision.step == PipelineStep.WAIT_AUDIO_APPROVAL:
-                PipelineStateService.mark_waiting_audio_approval(content)
+            decision = PipelineOrchestratorService.decide_next_step(content)
 
             logger.info(
-                "Pipeline paused content_id=%s step=%s reason=%s",
+                (
+                    "Pipeline decision created "
+                    "task=continue_pipeline task_id=%s content_id=%s "
+                    "step=%s should_schedule_task=%s reason=%s"
+                ),
+                task_id,
                 content_id,
                 decision.step,
+                decision.should_schedule_task,
                 decision.reason,
             )
+
+            PipelineStateService.add_event(
+                content=content,
+                status="pipeline_decision",
+                message=f"Next pipeline step: {decision.step}",
+                metadata={
+                    "step": decision.step,
+                    "should_schedule_task": decision.should_schedule_task,
+                    "reason": decision.reason,
+                    "task_id": task_id,
+                },
+            )
+
+            if not decision.should_schedule_task:
+                if decision.step == PipelineStep.WAIT_AUDIO_APPROVAL:
+                    PipelineStateService.mark_waiting_audio_approval(content)
+
+                logger.info(
+                    (
+                        "Pipeline paused "
+                        "task=continue_pipeline task_id=%s content_id=%s "
+                        "step=%s reason=%s"
+                    ),
+                    task_id,
+                    content_id,
+                    decision.step,
+                    decision.reason,
+                )
+
+                return {
+                    "content_id": content_id,
+                    "step": decision.step,
+                    "paused": True,
+                    "reason": decision.reason,
+                }
+
+            PipelineStateService.set_current_step(
+                content=content,
+                step=decision.step,
+                message=f"Scheduling pipeline step: {decision.step}",
+                metadata={
+                    "reason": decision.reason,
+                    "task_id": task_id,
+                },
+            )
+
+        scheduled = _schedule_pipeline_step(
+            content_id=content_id,
+            step=decision.step,
+            task_id=task_id,
+        )
+
+        if not scheduled:
+            content = Content.objects.get(id=content_id)
+
+            PipelineStateService.add_event(
+                content=content,
+                status="pipeline_unknown_step",
+                message=f"Unknown pipeline step: {decision.step}",
+                metadata={
+                    "step": decision.step,
+                    "task_id": task_id,
+                },
+            )
+
+            logger.warning(
+                (
+                    "Pipeline unknown step "
+                    "task=continue_pipeline task_id=%s content_id=%s step=%s"
+                ),
+                task_id,
+                content_id,
+                decision.step,
+            )
+
             return {
                 "content_id": content_id,
                 "step": decision.step,
-                "paused": True,
-                "reason": decision.reason,
+                "scheduled": False,
+                "reason": "Unknown step.",
             }
 
-        PipelineStateService.set_current_step(
-            content=content,
-            step=decision.step,
-            message=f"Scheduling pipeline step: {decision.step}",
-            metadata={
-                "reason": decision.reason,
-            },
-        )
-
-    # Lazy import: circular import engellemek için.
-    from apps.content import tasks as content_tasks
-
-    if decision.step == PipelineStep.GENERATE_DIALOGUE:
-        content_tasks.generate_dialogue.delay(content_id)
-
-    elif decision.step == PipelineStep.VALIDATE_SCRIPT_QUALITY:
-        content_tasks.validate_script_quality.delay(content_id)
-
-    elif decision.step == PipelineStep.GENERATE_TIMELINE:
-        content_tasks.generate_timeline.delay(content_id)
-
-    elif decision.step == PipelineStep.GENERATE_AUDIO:
-        content_tasks.generate_audio.delay(content_id)
-
-    elif decision.step == PipelineStep.GENERATE_SUBTITLE:
-        content_tasks.generate_subtitle.delay(content_id)
-
-    elif decision.step == PipelineStep.RENDER_VIDEO:
-        content_tasks.render_video.delay(content_id)
-
-    elif decision.step == PipelineStep.GENERATE_METADATA:
-        content_tasks.generate_metadata.delay(content_id)
-
-    elif decision.step == PipelineStep.FINALIZE:
-        content_tasks.finalize_content.delay(content_id)
-
-    else:
-        PipelineStateService.add_event(
-            content=content,
-            status="pipeline_unknown_step",
-            message=f"Unknown pipeline step: {decision.step}",
+        logger.info(
+            (
+                "Pipeline step scheduled "
+                "task=continue_pipeline task_id=%s content_id=%s step=%s"
+            ),
+            task_id,
+            content_id,
+            decision.step,
         )
 
         return {
             "content_id": content_id,
             "step": decision.step,
-            "scheduled": False,
-            "reason": "Unknown step.",
+            "scheduled": True,
         }
 
-    return {
-        "content_id": content_id,
-        "step": decision.step,
-        "scheduled": True,
+    except Exception:
+        logger.exception(
+            "Pipeline orchestration failed task=continue_pipeline task_id=%s content_id=%s",
+            task_id,
+            content_id,
+        )
+        raise
+
+
+def _schedule_pipeline_step(
+    *,
+    content_id: int,
+    step: str,
+    task_id: str | None = None,
+) -> bool:
+    """
+    Schedule the concrete task for the selected pipeline step.
+
+    Lazy imports prevent circular imports between pipeline orchestration and content tasks.
+    """
+
+    from apps.content import tasks as content_tasks
+
+    step_task_map = {
+        PipelineStep.GENERATE_DIALOGUE: content_tasks.generate_dialogue,
+        PipelineStep.VALIDATE_SCRIPT_QUALITY: content_tasks.validate_script_quality,
+        PipelineStep.GENERATE_TIMELINE: content_tasks.generate_timeline,
+        PipelineStep.GENERATE_AUDIO: content_tasks.generate_audio,
+        PipelineStep.GENERATE_SUBTITLE: content_tasks.generate_subtitle,
+        PipelineStep.RENDER_VIDEO: content_tasks.render_video,
+        PipelineStep.GENERATE_METADATA: content_tasks.generate_metadata,
+        PipelineStep.FINALIZE: content_tasks.finalize_content,
     }
+
+    task = step_task_map.get(step)
+
+    if task is None:
+        return False
+
+    async_result = task.delay(content_id)
+
+    logger.info(
+        (
+            "Concrete pipeline task dispatched "
+            "orchestrator_task_id=%s content_id=%s step=%s dispatched_task_id=%s"
+        ),
+        task_id,
+        content_id,
+        step,
+        async_result.id,
+    )
+
+    return True

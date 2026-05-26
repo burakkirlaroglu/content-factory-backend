@@ -211,6 +211,24 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Celery
 # ---------------------------------------------------------------------
 
+CELERY_WORKER_SEND_TASK_EVENTS = True
+CELERY_TASK_SEND_SENT_EVENT = True
+CELERY_TASK_TRACK_STARTED = True
+
+CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "3600"))
+CELERY_TASK_SOFT_TIME_LIMIT = int(
+    os.getenv("CELERY_TASK_SOFT_TIME_LIMIT", "3300")
+)
+
+CELERY_WORKER_PREFETCH_MULTIPLIER = int(
+    os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1")
+)
+
+CELERY_TASK_ACKS_LATE = os.getenv(
+    "CELERY_TASK_ACKS_LATE",
+    "true",
+).lower() == "true"
+
 CELERY_BROKER_URL = os.getenv(
     "CELERY_BROKER_URL",
     "redis://redis:6379/0",
@@ -273,3 +291,73 @@ YOUTUBE_TOKEN_FILE = Path(
         str(BASE_DIR / "config" / "youtube" / "token.json"),
     )
 )
+
+# ---------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------
+
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": (
+                "%(asctime)s %(levelname)s "
+                "%(name)s "
+                "%(message)s"
+            ),
+        },
+        "verbose": {
+            "format": (
+                "%(asctime)s %(levelname)s "
+                "%(name)s "
+                "pid=%(process)d "
+                "thread=%(thread)d "
+                "%(message)s"
+            ),
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+        "verbose_console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": LOG_LEVEL,
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "django.request": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+        "django.server": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "celery": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "apps": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}

@@ -73,6 +73,34 @@ def get_script_payload(content: Content) -> dict:
     return ScriptDataService.get_payload_for_content(content)
 
 
+def get_task_id(task) -> str | None:
+    return getattr(getattr(task, "request", None), "id", None)
+
+
+def log_task_started(task_name: str, content_id: int, task_id: str | None):
+    logger.info(
+        "Task started task=%s task_id=%s content_id=%s",
+        task_name,
+        task_id,
+        content_id,
+    )
+
+
+def log_task_completed(
+    task_name: str,
+    content_id: int,
+    task_id: str | None,
+    **metadata,
+):
+    logger.info(
+        "Task completed task=%s task_id=%s content_id=%s metadata=%s",
+        task_name,
+        task_id,
+        content_id,
+        metadata,
+    )
+
+
 def estimate_dialogue_word_count(content: Content) -> int:
     script_payload = get_script_payload(content)
 
@@ -269,15 +297,20 @@ def add_missing_file_event(
 
 @llm_task(bind=True)
 def generate_dialogue(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "generate_dialogue"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
 
         result = DialogueService.generate(content)
 
-        logger.info(
-            "Dialogue generated for content_id=%s turns=%s",
+        log_task_completed(
+            task_name,
             content_id,
-            len(result.get("dialogue", [])),
+            task_id,
+            dialogue_items=len(result.get("dialogue", [])),
         )
 
         schedule_continue_pipeline(content_id)
@@ -286,12 +319,21 @@ def generate_dialogue(self, content_id: int):
 
     except Exception as exc:
         ContentStatusService.set_failed(content_id, str(exc))
-        logger.exception("Dialogue generation failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @default_task(bind=True)
 def apply_manual_conversation(self, content_id: int, payload: dict):
+    task_id = get_task_id(self)
+    task_name = "apply_manual_conversation"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         with transaction.atomic():
             content = Content.objects.select_for_update().get(id=content_id)
@@ -315,6 +357,9 @@ def apply_manual_conversation(self, content_id: int, payload: dict):
                 content_id=content.id,
                 status="manual_conversation_validating",
                 message="Manual conversation validation started.",
+                metadata={
+                    "task_id": task_id,
+                },
             )
 
             ManualConversationService.apply_to_content(
@@ -328,10 +373,17 @@ def apply_manual_conversation(self, content_id: int, payload: dict):
             message="Manual conversation validated and saved.",
             metadata={
                 "dialogue_items": len(payload.get("dialogue") or []),
+                "task_id": task_id,
             },
         )
 
-        logger.info("Manual conversation applied content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            dialogue_items=len(payload.get("dialogue") or []),
+        )
+
         return content_id
 
     except ManualConversationValidationError as exc:
@@ -341,10 +393,15 @@ def apply_manual_conversation(self, content_id: int, payload: dict):
             content_id=content_id,
             status="manual_conversation_failed",
             message=str(exc),
+            metadata={
+                "task_id": task_id,
+            },
         )
 
         logger.exception(
-            "Manual conversation validation failed content_id=%s",
+            "Manual conversation validation failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
             content_id,
         )
         raise
@@ -356,10 +413,15 @@ def apply_manual_conversation(self, content_id: int, payload: dict):
             content_id=content_id,
             status="manual_conversation_failed",
             message=str(exc),
+            metadata={
+                "task_id": task_id,
+            },
         )
 
         logger.exception(
-            "Manual conversation apply failed content_id=%s",
+            "Manual conversation apply failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
             content_id,
         )
         raise
@@ -367,6 +429,10 @@ def apply_manual_conversation(self, content_id: int, payload: dict):
 
 @default_task(bind=True)
 def validate_script_quality(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "validate_script_quality"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = (
             Content.objects
@@ -380,7 +446,10 @@ def validate_script_quality(self, content_id: int):
             content_id=content_id,
             status=ContentStatus.SCRIPT_QUALITY_CHECKED,
             message="Script quality gate completed.",
-            metadata=report,
+            metadata={
+                **report,
+                "task_id": task_id,
+            },
         )
 
         if not report["passes"]:
@@ -390,9 +459,14 @@ def validate_script_quality(self, content_id: int):
             )
 
             logger.warning(
-                "Script quality failed content_id=%s report=%s",
+                (
+                    "Script quality failed task=%s task_id=%s content_id=%s "
+                    "problems=%s"
+                ),
+                task_name,
+                task_id,
                 content_id,
-                report,
+                report.get("problems", []),
             )
 
             return content_id
@@ -402,7 +476,13 @@ def validate_script_quality(self, content_id: int):
             metadata=report,
         )
 
-        logger.info("Script quality passed content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            word_count=report.get("word_count"),
+            estimated_minutes=report.get("estimated_minutes"),
+        )
 
         schedule_continue_pipeline(content_id)
 
@@ -417,12 +497,21 @@ def validate_script_quality(self, content_id: int):
             error_message=str(exc),
         )
 
-        logger.exception("Script quality validation crashed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @default_task(bind=True)
 def generate_timeline(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "generate_timeline"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
         script_payload = get_script_payload(content)
@@ -434,7 +523,15 @@ def generate_timeline(self, content_id: int):
                 message="Timeline already exists. Skipping timeline generation.",
                 metadata={
                     "timeline_items": len(script_payload["timeline"]),
+                    "task_id": task_id,
                 },
+            )
+
+            logger.info(
+                "Task skipped task=%s task_id=%s content_id=%s reason=timeline_exists",
+                task_name,
+                task_id,
+                content_id,
             )
 
             schedule_continue_pipeline(content_id)
@@ -449,6 +546,9 @@ def generate_timeline(self, content_id: int):
             content_id=content_id,
             status=ContentStatus.TIMELINE_GENERATING,
             message="Timeline generation started.",
+            metadata={
+                "task_id": task_id,
+            },
         )
 
         timeline = TimelineService.build(dialogue)
@@ -465,10 +565,16 @@ def generate_timeline(self, content_id: int):
             message="Timeline generated successfully.",
             metadata={
                 "timeline_items": len(timeline or []),
+                "task_id": task_id,
             },
         )
 
-        logger.info("Timeline generated for content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            timeline_items=len(timeline or []),
+        )
 
         schedule_continue_pipeline(content_id)
 
@@ -483,12 +589,21 @@ def generate_timeline(self, content_id: int):
             error_message=str(exc),
         )
 
-        logger.exception("Timeline generation failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @audio_task(bind=True)
 def generate_audio(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "generate_audio"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
         state = PipelineStateService.get_or_create_for_content(content)
@@ -504,7 +619,16 @@ def generate_audio(self, content_id: int):
                 message="Audio file already exists. Skipping audio generation.",
                 metadata={
                     "audio_path": existing_audio_path,
+                    "task_id": task_id,
                 },
+            )
+
+            logger.info(
+                "Task skipped task=%s task_id=%s content_id=%s reason=audio_exists audio_path=%s",
+                task_name,
+                task_id,
+                content_id,
+                existing_audio_path,
             )
 
             schedule_continue_pipeline(content_id)
@@ -520,6 +644,14 @@ def generate_audio(self, content_id: int):
 
         if not state.audio_approved:
             PipelineStateService.mark_waiting_audio_approval(content)
+
+            logger.info(
+                "Task paused task=%s task_id=%s content_id=%s reason=audio_not_approved",
+                task_name,
+                task_id,
+                content_id,
+            )
+
             return content_id
 
         if not script_payload["dialogue"]:
@@ -529,6 +661,9 @@ def generate_audio(self, content_id: int):
             content_id=content_id,
             status=ContentStatus.AUDIO_GENERATING,
             message="Audio generation started.",
+            metadata={
+                "task_id": task_id,
+            },
         )
 
         audio_path = AudioService.generate(content)
@@ -550,10 +685,16 @@ def generate_audio(self, content_id: int):
             message="Audio generated successfully.",
             metadata={
                 "audio_path": media_asset.audio_path,
+                "task_id": task_id,
             },
         )
 
-        logger.info("Audio generated for content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            audio_path=media_asset.audio_path,
+        )
 
         schedule_continue_pipeline(content_id)
 
@@ -569,12 +710,21 @@ def generate_audio(self, content_id: int):
             public_status=ContentStatus.AUDIO_FAILED,
         )
 
-        logger.exception("Audio generation failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @video_task(bind=True)
 def generate_subtitle(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "generate_subtitle"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
         media_payload = get_media_payload(content)
@@ -589,7 +739,19 @@ def generate_subtitle(self, content_id: int):
                 message="Subtitle file already exists. Skipping subtitle generation.",
                 metadata={
                     "subtitle_path": existing_subtitle_path,
+                    "task_id": task_id,
                 },
+            )
+
+            logger.info(
+                (
+                    "Task skipped task=%s task_id=%s content_id=%s "
+                    "reason=subtitle_exists subtitle_path=%s"
+                ),
+                task_name,
+                task_id,
+                content_id,
+                existing_subtitle_path,
             )
 
             schedule_continue_pipeline(content_id)
@@ -622,6 +784,7 @@ def generate_subtitle(self, content_id: int):
             message="Subtitle generation started.",
             metadata={
                 "audio_path": audio_path,
+                "task_id": task_id,
             },
         )
 
@@ -644,10 +807,16 @@ def generate_subtitle(self, content_id: int):
             message="Subtitle generated successfully.",
             metadata={
                 "subtitle_path": media_asset.subtitle_path,
+                "task_id": task_id,
             },
         )
 
-        logger.info("Subtitle generated for content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            subtitle_path=media_asset.subtitle_path,
+        )
 
         schedule_continue_pipeline(content_id)
 
@@ -662,12 +831,21 @@ def generate_subtitle(self, content_id: int):
             error_message=str(exc),
         )
 
-        logger.exception("Subtitle generation failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @video_task(bind=True)
 def render_video(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "render_video"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
         media_payload = get_media_payload(content)
@@ -681,7 +859,16 @@ def render_video(self, content_id: int):
                 message="Video file already exists. Skipping video render.",
                 metadata={
                     "video_path": existing_video_path,
+                    "task_id": task_id,
                 },
+            )
+
+            logger.info(
+                "Task skipped task=%s task_id=%s content_id=%s reason=video_exists video_path=%s",
+                task_name,
+                task_id,
+                content_id,
+                existing_video_path,
             )
 
             schedule_continue_pipeline(content_id)
@@ -721,6 +908,7 @@ def render_video(self, content_id: int):
             metadata={
                 "audio_path": audio_path,
                 "subtitle_path": subtitle_path,
+                "task_id": task_id,
             },
         )
 
@@ -743,10 +931,16 @@ def render_video(self, content_id: int):
             message="Video rendered successfully.",
             metadata={
                 "video_path": media_asset.video_path,
+                "task_id": task_id,
             },
         )
 
-        logger.info("Video rendered for content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            video_path=media_asset.video_path,
+        )
 
         schedule_continue_pipeline(content_id)
 
@@ -761,12 +955,21 @@ def render_video(self, content_id: int):
             error_message=str(exc),
         )
 
-        logger.exception("Video rendering failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @llm_task(bind=True)
 def generate_metadata(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "generate_metadata"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
         script_payload = get_script_payload(content)
@@ -780,7 +983,15 @@ def generate_metadata(self, content_id: int):
                 metadata={
                     "title": publication_payload.get("title"),
                     "status": publication_payload.get("status"),
+                    "task_id": task_id,
                 },
+            )
+
+            logger.info(
+                "Task skipped task=%s task_id=%s content_id=%s reason=metadata_exists",
+                task_name,
+                task_id,
+                content_id,
             )
 
             schedule_continue_pipeline(content_id)
@@ -793,6 +1004,9 @@ def generate_metadata(self, content_id: int):
             content_id=content_id,
             status=ContentStatus.METADATA_GENERATING,
             message="Metadata generation started.",
+            metadata={
+                "task_id": task_id,
+            },
         )
 
         metadata = MetadataService.generate(content)
@@ -813,10 +1027,16 @@ def generate_metadata(self, content_id: int):
                 "youtube_title": publication.title,
                 "youtube_tags": publication.tags,
                 "publication_status": publication.status,
+                "task_id": task_id,
             },
         )
 
-        logger.info("Metadata generated for content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            publication_status=publication.status,
+        )
 
         schedule_continue_pipeline(content_id)
 
@@ -833,12 +1053,21 @@ def generate_metadata(self, content_id: int):
             error_message=str(exc),
         )
 
-        logger.exception("Metadata generation failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @default_task(bind=True)
 def upload_to_youtube(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "upload_to_youtube"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
         media_payload = get_media_payload(content)
@@ -862,6 +1091,7 @@ def upload_to_youtube(self, content_id: int):
             metadata={
                 "video_path": video_path,
                 "publication_status": publication.status,
+                "task_id": task_id,
             },
         )
 
@@ -896,10 +1126,18 @@ def upload_to_youtube(self, content_id: int):
                 "youtube_video_id": publication.video_id,
                 "youtube_url": publication.url,
                 "publication_status": publication.status,
+                "task_id": task_id,
             },
         )
 
-        logger.info("Content uploaded to YouTube content_id=%s", content_id)
+        log_task_completed(
+            task_name,
+            content_id,
+            task_id,
+            youtube_video_id=publication.video_id,
+            publication_status=publication.status,
+        )
+
         return content_id
 
     except Exception as exc:
@@ -910,16 +1148,27 @@ def upload_to_youtube(self, content_id: int):
             YouTubePublicationService.mark_failed(content, str(exc))
         except Exception:
             logger.exception(
-                "Could not mark YouTube publication as failed content_id=%s",
+                "Could not mark YouTube publication as failed task=%s task_id=%s content_id=%s",
+                task_name,
+                task_id,
                 content_id,
             )
 
-        logger.exception("YouTube upload failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
 @default_task(bind=True)
 def finalize_content(self, content_id: int):
+    task_id = get_task_id(self)
+    task_name = "finalize_content"
+    log_task_started(task_name, content_id, task_id)
+
     try:
         content = get_content(content_id)
 
@@ -928,9 +1177,12 @@ def finalize_content(self, content_id: int):
             step=PipelineStep.FINALIZE,
             status=ContentStatus.DONE,
             message="Content pipeline completed successfully.",
+            metadata={
+                "task_id": task_id,
+            },
         )
 
-        logger.info("Content finalized content_id=%s", content_id)
+        log_task_completed(task_name, content_id, task_id)
 
         return content_id
 
@@ -943,7 +1195,12 @@ def finalize_content(self, content_id: int):
             error_message=str(exc),
         )
 
-        logger.exception("Finalization failed content_id=%s", content_id)
+        logger.exception(
+            "Task failed task=%s task_id=%s content_id=%s",
+            task_name,
+            task_id,
+            content_id,
+        )
         raise
 
 
