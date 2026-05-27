@@ -361,3 +361,24 @@ LOGGING = {
         },
     },
 }
+
+
+# ---------------------------------------------------------------------
+# Generated media storage
+# ---------------------------------------------------------------------
+
+STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local")
+
+LOCAL_STORAGE_ROOT = os.getenv("LOCAL_STORAGE_ROOT", str(BASE_DIR))
+LOCAL_STORAGE_BASE_URL = os.getenv("LOCAL_STORAGE_BASE_URL", "")
+
+S3_ENDPOINT_URL = os.getenv("S3_ENDPOINT_URL", "")
+S3_PUBLIC_ENDPOINT_URL = os.getenv("S3_PUBLIC_ENDPOINT_URL", "")
+S3_ACCESS_KEY_ID = os.getenv("S3_ACCESS_KEY_ID", "")
+S3_SECRET_ACCESS_KEY = os.getenv("S3_SECRET_ACCESS_KEY", "")
+S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "content-factory")
+S3_REGION_NAME = os.getenv("S3_REGION_NAME", "us-east-1")
+S3_USE_SSL = os.getenv("S3_USE_SSL", "true").lower() == "true"
+S3_PRESIGNED_URL_EXPIRES_SECONDS = int(
+    os.getenv("S3_PRESIGNED_URL_EXPIRES_SECONDS", "900")
+)
