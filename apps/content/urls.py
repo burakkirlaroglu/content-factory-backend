@@ -9,7 +9,7 @@ from apps.content.views import (
     ContentStatusAPIView,
     ContentYouTubeUploadStartAPIView,
     ManualConversationPipelineStartAPIView,
-    ManualConversationSubmitAPIView,
+    ManualConversationSubmitAPIView, ContentGeneratedMediaDownloadAPIView,
 )
 
 urlpatterns = [
@@ -46,5 +46,11 @@ urlpatterns = [
         "contents/<int:content_id>/youtube/upload/",
         ContentYouTubeUploadStartAPIView.as_view(),
         name="content-youtube-upload",
+    ),
+
+    path(
+        "contents/<int:content_id>/download/<str:asset_type>/",
+        ContentGeneratedMediaDownloadAPIView.as_view(),
+        name="content-generated-media-download",
     ),
 ]

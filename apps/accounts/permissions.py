@@ -53,8 +53,8 @@ class CanGenerateContent(BasePermission):
             return True
 
         return (
-            profile.role == UserRole.EDITOR
-            and profile.is_generation_enabled
+                profile.role == UserRole.EDITOR
+                and profile.is_generation_enabled
         )
 
 
@@ -80,3 +80,37 @@ class CanAccessDevtools(BasePermission):
             return False
 
         return profile.role == UserRole.ADMIN
+
+
+class CanDownloadGeneratedMedia(BasePermission):
+    """
+    Generated media download permission.
+
+    Rule:
+    - Admin can download every generated media file.
+    - Non-admin users can only download media for content they created.
+    """
+
+    message = "You do not have permission to download this generated media."
+
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_authenticated)
+
+    def has_object_permission(self, request, view, obj):
+        user = request.user
+
+        if not user or not user.is_authenticated:
+            return False
+
+        profile = getattr(user, "profile", None)
+        role = getattr(profile, "role", None)
+
+        if role == UserRole.ADMIN:
+            return True
+
+        created_by_id = getattr(obj, "created_by_id", None)
+
+        if created_by_id is None:
+            return False
+
+        return created_by_id == user.id

@@ -1,12 +1,15 @@
 # apps/content/views.py
+from pathlib import Path
 
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 
 from rest_framework import status
+from rest_framework.exceptions import ValidationError, PermissionDenied, NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanGenerateContent, CanViewContent, IsAdminRole
+from apps.accounts.permissions import CanGenerateContent, CanViewContent, IsAdminRole, CanDownloadGeneratedMedia
 from apps.content.exceptions import (
     ContentAlreadyUploadedToYouTube,
     ContentNotReadyForYouTubeUpload,
@@ -33,6 +36,7 @@ from apps.content.tasks import (
     run_manual_conversation_pipeline,
     upload_to_youtube,
 )
+from apps.media.services.file_output_guard import FileOutputGuard, GeneratedFileEmptyError, GeneratedFileMissingError
 from apps.media.services.media_asset_service import MediaAssetService
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.publishing.services.publication_service import YouTubePublicationService
@@ -334,4 +338,84 @@ class ContentYouTubeUploadStartAPIView(APIView):
                 "message": "YouTube upload task queued.",
             },
             status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class ContentGeneratedMediaDownloadAPIView(APIView):
+    """
+    Secure generated media download endpoint.
+
+    Supported asset types:
+    - audio
+    - subtitle
+    - video
+
+    Storage is still local filesystem/domain path based at this stage.
+    Object storage / presigned URL support will be added later.
+    """
+
+    permission_classes = [CanDownloadGeneratedMedia]
+    throttle_classes = [ReadRateThrottle]
+
+    ASSET_FIELD_MAP = {
+        "audio": "audio_path",
+        "subtitle": "subtitle_path",
+        "video": "video_path",
+    }
+
+    CONTENT_TYPE_MAP = {
+        "audio": "audio/mpeg",
+        "subtitle": "text/plain",
+        "video": "video/mp4",
+    }
+
+    def get(self, request, content_id, asset_type):
+        if asset_type not in self.ASSET_FIELD_MAP:
+            raise ValidationError(
+                {
+                    "detail": "Unsupported asset type.",
+                    "allowed_asset_types": list(self.ASSET_FIELD_MAP.keys()),
+                }
+            )
+
+        content = get_object_or_404(Content, id=content_id)
+
+        self.check_object_permissions(request, content)
+
+        media_payload = MediaAssetService.get_payload_for_content(content)
+        asset_field = self.ASSET_FIELD_MAP[asset_type]
+        asset_path = media_payload.get(asset_field)
+
+        if not asset_path:
+            raise NotFound(
+                {
+                    "detail": f"{asset_type} file is not available.",
+                    "asset_type": asset_type,
+                }
+            )
+
+        try:
+            file_path = FileOutputGuard.assert_exists_and_not_empty(
+                asset_path,
+                label=f"Generated {asset_type}",
+            )
+        except (GeneratedFileMissingError, GeneratedFileEmptyError) as exc:
+            raise NotFound(
+                {
+                    "detail": str(exc),
+                    "asset_type": asset_type,
+                    "path": asset_path,
+                }
+            ) from exc
+
+        filename = Path(file_path).name
+
+        return FileResponse(
+            open(file_path, "rb"),
+            as_attachment=True,
+            filename=filename,
+            content_type=self.CONTENT_TYPE_MAP.get(
+                asset_type,
+                "application/octet-stream",
+            ),
         )
