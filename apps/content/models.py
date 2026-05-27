@@ -1,5 +1,6 @@
 # apps/content/models.py
 
+from django.conf import settings
 from django.db import models
 
 
@@ -74,6 +75,15 @@ class Content(models.Model):
 
     duration_minutes = models.PositiveIntegerField(default=8)
     target_word_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+    )
+
+    # ---------- OWNERSHIP ----------
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="contents",
         null=True,
         blank=True,
     )

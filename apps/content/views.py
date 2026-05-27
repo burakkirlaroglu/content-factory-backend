@@ -54,7 +54,10 @@ class ContentCreateAPIView(APIView):
         serializer = ContentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        result = ContentCreationService.create(serializer)
+        result = ContentCreationService.create(
+            serializer,
+            user=request.user,
+        )
 
         response_serializer = ContentDetailSerializer(result.content)
 

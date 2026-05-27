@@ -10,6 +10,7 @@ class ContentAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "title",
+        "created_by",
         "language",
         "level",
         "duration_minutes",
@@ -31,9 +32,12 @@ class ContentAdmin(admin.ModelAdmin):
     search_fields = (
         "title",
         "topic",
+        "created_by__username",
+        "created_by__email",
     )
 
     readonly_fields = (
+        "created_by",
         "error_message",
         "created_at",
         "updated_at",
@@ -50,6 +54,7 @@ class ContentAdmin(admin.ModelAdmin):
                     "level",
                     "duration_minutes",
                     "target_word_count",
+                    "created_by",
                 )
             },
         ),

@@ -32,6 +32,7 @@ def create_content(
     youtube_description=None,
     youtube_tags=None,
     youtube_video_id=None,
+    created_by=None,
 ):
     content = Content.objects.create(
         title=title,
@@ -43,6 +44,7 @@ def create_content(
         pipeline_type=pipeline_type,
         status=status,
         error_message=error_message,
+        created_by=created_by,
     )
 
     if any(

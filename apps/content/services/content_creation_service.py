@@ -1,10 +1,17 @@
+# apps/content/services/content_creation_service.py
+
 from dataclasses import dataclass
 from typing import Any
 
+from django.contrib.auth import get_user_model
+
 from apps.content.models import Content
+from apps.content.tasks import run_content_pipeline
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.scripts.services.dialogue_service import DialogueService
-from apps.content.tasks import run_content_pipeline
+
+
+User = get_user_model()
 
 
 @dataclass
@@ -16,12 +23,22 @@ class ContentCreationResult:
 
 class ContentCreationService:
     @classmethod
-    def create(cls, serializer) -> ContentCreationResult:
+    def create(
+        cls,
+        serializer,
+        *,
+        user: User | None = None,
+    ) -> ContentCreationResult:
         start_pipeline = serializer.validated_data.get("start_pipeline", True)
         script_only = serializer.validated_data.get("script_only", False)
         pipeline_type = serializer.validated_data.get("pipeline_type", "full_auto")
 
-        content = serializer.save()
+        save_kwargs = {}
+
+        if user and user.is_authenticated:
+            save_kwargs["created_by"] = user
+
+        content = serializer.save(**save_kwargs)
 
         task_id = None
         script_result = None

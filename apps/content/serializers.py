@@ -15,6 +15,12 @@ from apps.scripts.services.prompt_engine import PromptEngine
 from apps.scripts.services.script_data_service import ScriptDataService
 
 
+class ContentCreatedBySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    username = serializers.CharField()
+    email = serializers.EmailField(allow_blank=True)
+
+
 class ContentCreateSerializer(serializers.ModelSerializer):
     start_pipeline = serializers.BooleanField(
         write_only=True,
@@ -143,11 +149,25 @@ class ContentArtifactSerializerMixin:
 
         return len(dialogue)
 
+    def _get_created_by(self, obj):
+        user = getattr(obj, "created_by", None)
+
+        if not user:
+            return None
+
+        return {
+            "id": user.id,
+            "username": user.username,
+            "email": user.email or "",
+        }
+
 
 class ContentDetailSerializer(
     ContentArtifactSerializerMixin,
     serializers.ModelSerializer,
 ):
+    created_by = serializers.SerializerMethodField()
+
     scene = serializers.SerializerMethodField()
     dialogue = serializers.SerializerMethodField()
     dialogue_word_count = serializers.SerializerMethodField()
@@ -183,6 +203,7 @@ class ContentDetailSerializer(
             "level",
             "duration_minutes",
             "target_word_count",
+            "created_by",
             "pipeline_type",
             "status",
             "scene",
@@ -209,6 +230,9 @@ class ContentDetailSerializer(
             "created_at",
             "updated_at",
         ]
+
+    def get_created_by(self, obj):
+        return self._get_created_by(obj)
 
     def get_scene(self, obj):
         return self._get_script_payload(obj).get("scene")
@@ -271,6 +295,7 @@ class ContentListSerializer(
     ContentArtifactSerializerMixin,
     serializers.ModelSerializer,
 ):
+    created_by = serializers.SerializerMethodField()
     dialogue_word_count = serializers.SerializerMethodField()
     section_count = serializers.SerializerMethodField()
 
@@ -284,6 +309,7 @@ class ContentListSerializer(
             "level",
             "duration_minutes",
             "target_word_count",
+            "created_by",
             "pipeline_type",
             "status",
             "dialogue_word_count",
@@ -292,6 +318,9 @@ class ContentListSerializer(
             "created_at",
             "updated_at",
         ]
+
+    def get_created_by(self, obj):
+        return self._get_created_by(obj)
 
     def get_dialogue_word_count(self, obj):
         return self._get_dialogue_word_count(obj)
