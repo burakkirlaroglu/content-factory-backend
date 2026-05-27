@@ -4,7 +4,7 @@ from apps.short.views import (
     ContentMockShortGenerateAPIView,
     ContentShortDetailAPIView,
     ContentShortSourcesAPIView,
-    ContentShortsAPIView,
+    ContentShortsAPIView, ContentShortGeneratedMediaDownloadAPIView,
 )
 
 urlpatterns = [
@@ -27,5 +27,10 @@ urlpatterns = [
         "contents/<int:content_id>/shorts/<int:short_id>/",
         ContentShortDetailAPIView.as_view(),
         name="content-short-detail",
+    ),
+    path(
+        "shorts/<int:short_id>/download/<str:asset_type>/",
+        ContentShortGeneratedMediaDownloadAPIView.as_view(),
+        name="short-generated-media-download",
     ),
 ]

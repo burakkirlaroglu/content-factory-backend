@@ -1,12 +1,17 @@
+from pathlib import Path
+
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 
 from rest_framework import status
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanViewContent, CanGenerateContent
+from apps.accounts.permissions import CanViewContent, CanGenerateContent, CanDownloadGeneratedMedia
 from apps.accounts.throttles import ReadRateThrottle, GenerationRateThrottle
 from apps.content.models import Content
+from apps.media.services.file_output_guard import GeneratedFileMissingError, GeneratedFileEmptyError, FileOutputGuard
 from apps.short.models import ContentShort
 from apps.short.serializers import (
     ContentShortSerializer,
@@ -108,3 +113,79 @@ class ContentShortDetailAPIView(APIView):
 
         serializer = ContentShortSerializer(short)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class ContentShortGeneratedMediaDownloadAPIView(APIView):
+    """
+    Secure generated short media download endpoint.
+
+    Supported asset types:
+    - audio
+    - video
+    """
+
+    permission_classes = [CanDownloadGeneratedMedia]
+    throttle_classes = [ReadRateThrottle]
+
+    ASSET_FIELD_MAP = {
+        "audio": "audio_path",
+        "video": "video_path",
+    }
+
+    CONTENT_TYPE_MAP = {
+        "audio": "audio/mpeg",
+        "video": "video/mp4",
+    }
+
+    def get(self, request, short_id, asset_type):
+        if asset_type not in self.ASSET_FIELD_MAP:
+            raise ValidationError(
+                {
+                    "detail": "Unsupported asset type.",
+                    "allowed_asset_types": list(self.ASSET_FIELD_MAP.keys()),
+                }
+            )
+
+        short = get_object_or_404(
+            ContentShort.objects.select_related("content", "content__created_by"),
+            id=short_id,
+        )
+
+        self.check_object_permissions(request, short)
+
+        asset_field = self.ASSET_FIELD_MAP[asset_type]
+        asset_path = getattr(short, asset_field, None)
+
+        if not asset_path:
+            raise NotFound(
+                {
+                    "detail": f"{asset_type} file is not available.",
+                    "asset_type": asset_type,
+                }
+            )
+
+        try:
+            file_path = FileOutputGuard.assert_exists_and_not_empty(
+                asset_path,
+                label=f"Generated short {asset_type}",
+            )
+        except (GeneratedFileMissingError, GeneratedFileEmptyError) as exc:
+            raise NotFound(
+                {
+                    "detail": str(exc),
+                    "asset_type": asset_type,
+                    "path": asset_path,
+                }
+            ) from exc
+
+        filename = Path(file_path).name
+
+        return FileResponse(
+            open(file_path, "rb"),
+            as_attachment=True,
+            filename=filename,
+            content_type=self.CONTENT_TYPE_MAP.get(
+                asset_type,
+                "application/octet-stream",
+            ),
+        )

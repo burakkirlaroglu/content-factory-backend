@@ -86,9 +86,9 @@ class CanDownloadGeneratedMedia(BasePermission):
     """
     Generated media download permission.
 
-    Rule:
-    - Admin can download every generated media file.
-    - Non-admin users can only download media for content they created.
+    Supported objects:
+    - Content
+    - ContentShort-like objects with content.created_by
     """
 
     message = "You do not have permission to download this generated media."
@@ -102,15 +102,29 @@ class CanDownloadGeneratedMedia(BasePermission):
         if not user or not user.is_authenticated:
             return False
 
-        profile = getattr(user, "profile", None)
-        role = getattr(profile, "role", None)
+        profile = get_user_profile(user)
+        role = profile.role
 
         if role == UserRole.ADMIN:
             return True
 
-        created_by_id = getattr(obj, "created_by_id", None)
+        owner_id = self._get_owner_id(obj)
 
-        if created_by_id is None:
+        if owner_id is None:
             return False
 
-        return created_by_id == user.id
+        return owner_id == user.id
+
+    @staticmethod
+    def _get_owner_id(obj) -> int | None:
+        direct_owner_id = getattr(obj, "created_by_id", None)
+
+        if direct_owner_id is not None:
+            return direct_owner_id
+
+        content = getattr(obj, "content", None)
+
+        if content is not None:
+            return getattr(content, "created_by_id", None)
+
+        return None
