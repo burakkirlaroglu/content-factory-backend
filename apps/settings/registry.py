@@ -34,7 +34,7 @@ SETTING_DEFINITIONS: dict[str, SettingDefinition] = {
     ),
     AppSettingKeys.SHORTS_BACKGROUND_MUSIC_PATH: SettingDefinition(
         key=AppSettingKeys.SHORTS_BACKGROUND_MUSIC_PATH,
-        default="assets/shorts/music/default_20s.mp3",
+        default="assets/media/music/background20.mp3",
         allowed_values=None,
         description="Default background music path used while rendering shorts.",
     ),

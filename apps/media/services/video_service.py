@@ -30,8 +30,10 @@ class VideoService:
         intro_music_path = MediaAssetPathService.get_intro_music_path()
         outro_music_path = MediaAssetPathService.get_outro_music_path()
 
+        if not intro_video_path.exists():
+            intro_video_path = background_path
+
         cls._ensure_file_exists(background_path, "Background video")
-        cls._ensure_file_exists(intro_video_path, "Intro video")
         cls._ensure_file_exists(intro_music_path, "Intro music")
         cls._ensure_file_exists(outro_music_path, "Outro music")
         cls._ensure_file_exists(speech_audio_path, "Speech audio")
