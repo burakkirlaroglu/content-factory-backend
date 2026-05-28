@@ -8,6 +8,7 @@ from pathlib import Path
 import requests
 from django.conf import settings
 
+from apps.media.services.media_temp_path_service import MediaTempPathService
 from apps.scripts.services.script_data_service import ScriptDataService
 from apps.settings.registry import AppSettingKeys, TTSMode
 from apps.settings.services import AppSettingService
@@ -45,14 +46,12 @@ class AudioService:
         if not dialogue:
             raise ValueError("Cannot generate audio because dialogue is empty.")
 
-        base_dir = Path(settings.BASE_DIR)
+        audio_workdir = MediaTempPathService.get_content_workdir(content.id) / "audio"
+        segment_dir = audio_workdir / "segments"
+        final_audio_path = MediaTempPathService.content_audio_path(content.id)
+        final_wav_path = audio_workdir / "audio.wav"
 
-        audio_root = base_dir / "outputs" / "audio"
-        segment_dir = audio_root / f"content_{content.id}_segments"
-        final_audio_path = audio_root / f"content_{content.id}.mp3"
-        final_wav_path = audio_root / f"content_{content.id}.wav"
-
-        audio_root.mkdir(parents=True, exist_ok=True)
+        audio_workdir.mkdir(parents=True, exist_ok=True)
 
         if segment_dir.exists():
             shutil.rmtree(segment_dir)
@@ -123,14 +122,16 @@ class AudioService:
                 actual_silence_duration = cls._get_audio_duration(silence_wav_path)
                 audio_items.append(silence_wav_path)
 
-            synced_timeline.append({
-                "speaker": speaker,
-                "text": text,
-                "start": start,
-                "end": end,
-                "duration": segment_duration,
-                "pause_after_seconds": actual_silence_duration,
-            })
+            synced_timeline.append(
+                {
+                    "speaker": speaker,
+                    "text": text,
+                    "start": start,
+                    "end": end,
+                    "duration": segment_duration,
+                    "pause_after_seconds": actual_silence_duration,
+                }
+            )
 
             current_time = end + actual_silence_duration
 
@@ -286,11 +287,16 @@ class AudioService:
         command = [
             "ffmpeg",
             "-y",
-            "-f", "lavfi",
-            "-i", f"anullsrc=r={cls.SAMPLE_RATE}:cl=stereo",
-            "-t", str(duration),
-            "-q:a", "9",
-            "-acodec", "libmp3lame",
+            "-f",
+            "lavfi",
+            "-i",
+            f"anullsrc=r={cls.SAMPLE_RATE}:cl=stereo",
+            "-t",
+            str(duration),
+            "-q:a",
+            "9",
+            "-acodec",
+            "libmp3lame",
             str(output_path),
         ]
 
@@ -325,10 +331,14 @@ class AudioService:
         command = [
             "ffmpeg",
             "-y",
-            "-i", str(input_path),
-            "-ac", str(cls.CHANNELS),
-            "-ar", str(cls.SAMPLE_RATE),
-            "-acodec", "pcm_s16le",
+            "-i",
+            str(input_path),
+            "-ac",
+            str(cls.CHANNELS),
+            "-ar",
+            str(cls.SAMPLE_RATE),
+            "-acodec",
+            "pcm_s16le",
             str(output_path),
         ]
 
@@ -339,10 +349,14 @@ class AudioService:
         command = [
             "ffmpeg",
             "-y",
-            "-f", "lavfi",
-            "-i", f"anullsrc=r={cls.SAMPLE_RATE}:cl=stereo",
-            "-t", str(duration),
-            "-acodec", "pcm_s16le",
+            "-f",
+            "lavfi",
+            "-i",
+            f"anullsrc=r={cls.SAMPLE_RATE}:cl=stereo",
+            "-t",
+            str(duration),
+            "-acodec",
+            "pcm_s16le",
             str(output_path),
         ]
 
@@ -352,9 +366,12 @@ class AudioService:
     def _get_audio_duration(path: Path) -> float:
         command = [
             "ffprobe",
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "json",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
             str(path),
         ]
 
@@ -376,20 +393,26 @@ class AudioService:
         list_file = output_path.parent / f"{output_path.stem}_wav_files.txt"
 
         list_file.write_text(
-            "\n".join([
-                f"file '{path.resolve()}'"
-                for path in audio_paths
-            ]),
+            "\n".join(
+                [
+                    f"file '{path.resolve()}'"
+                    for path in audio_paths
+                ]
+            ),
             encoding="utf-8",
         )
 
         command = [
             "ffmpeg",
             "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", str(list_file),
-            "-acodec", "pcm_s16le",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(list_file),
+            "-acodec",
+            "pcm_s16le",
             str(output_path),
         ]
 
@@ -400,10 +423,14 @@ class AudioService:
         command = [
             "ffmpeg",
             "-y",
-            "-i", str(input_path),
-            "-ac", str(cls.CHANNELS),
-            "-ar", str(cls.SAMPLE_RATE),
-            "-b:a", "192k",
+            "-i",
+            str(input_path),
+            "-ac",
+            str(cls.CHANNELS),
+            "-ar",
+            str(cls.SAMPLE_RATE),
+            "-b:a",
+            "192k",
             str(output_path),
         ]
 

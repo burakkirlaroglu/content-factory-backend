@@ -1,3 +1,5 @@
+# apps/media/tests/test_audio_service_tts_mode.py
+
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,6 +51,14 @@ def get_timeline(content):
     return script_payload["timeline"]
 
 
+def assert_audio_result_path(result, tmp_path, content):
+    result_path = Path(result)
+
+    assert result_path == tmp_path / "contents" / str(content.id) / "audio.mp3"
+    assert result_path.parent.exists()
+    assert result_path.parent.name == str(content.id)
+
+
 @pytest.mark.django_db
 def test_audio_service_uses_silent_audio_when_tts_mode_is_silent(tmp_path):
     AppSettingService.set_value(
@@ -58,7 +68,7 @@ def test_audio_service_uses_silent_audio_when_tts_mode_is_silent(tmp_path):
 
     content = make_content()
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(MEDIA_WORKDIR=str(tmp_path)):
         with patch.object(AudioService, "_get_voice_id") as get_voice_id_mock, \
                 patch.object(AudioService, "_generate_silent_segment_audio") as silent_mock, \
                 patch.object(AudioService, "_generate_segment_audio") as real_mock, \
@@ -83,11 +93,7 @@ def test_audio_service_uses_silent_audio_when_tts_mode_is_silent(tmp_path):
     merge_mock.assert_called_once()
     convert_mp3_mock.assert_called_once()
 
-    result_path = Path(result)
-
-    assert result_path.name == f"content_{content.id}.mp3"
-    assert result_path.parent.name == "audio"
-    assert result_path.parent.parent.name == "outputs"
+    assert_audio_result_path(result, tmp_path, content)
 
     timeline = get_timeline(content)
 
@@ -112,7 +118,7 @@ def test_audio_service_uses_real_audio_when_tts_mode_is_real(tmp_path):
 
     content = make_content()
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(MEDIA_WORKDIR=str(tmp_path)):
         with patch.object(AudioService, "_get_voice_id", return_value="voice-id-123") as get_voice_id_mock, \
                 patch.object(AudioService, "_generate_silent_segment_audio") as silent_mock, \
                 patch.object(AudioService, "_generate_segment_audio") as real_mock, \
@@ -137,11 +143,7 @@ def test_audio_service_uses_real_audio_when_tts_mode_is_real(tmp_path):
     merge_mock.assert_called_once()
     convert_mp3_mock.assert_called_once()
 
-    result_path = Path(result)
-
-    assert result_path.name == f"content_{content.id}.mp3"
-    assert result_path.parent.name == "audio"
-    assert result_path.parent.parent.name == "outputs"
+    assert_audio_result_path(result, tmp_path, content)
 
     timeline = get_timeline(content)
 
@@ -185,7 +187,7 @@ def test_silent_mode_does_not_call_elevenlabs_api(tmp_path):
 
     content = make_content()
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(MEDIA_WORKDIR=str(tmp_path)):
         with patch("apps.media.services.audio_service.requests.post") as requests_post_mock, \
                 patch.object(AudioService, "_generate_silent_segment_audio") as silent_mock, \
                 patch.object(AudioService, "_convert_to_wav"), \
@@ -198,7 +200,9 @@ def test_silent_mode_does_not_call_elevenlabs_api(tmp_path):
                 0.3,
             ]
 
-            AudioService.generate(content)
+            result = AudioService.generate(content)
 
     silent_mock.assert_called_once()
     requests_post_mock.assert_not_called()
+
+    assert_audio_result_path(result, tmp_path, content)

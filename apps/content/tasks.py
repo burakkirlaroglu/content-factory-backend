@@ -10,8 +10,11 @@ from apps.content.services.status_service import ContentStatusService
 from apps.media.services.audio_service import AudioService
 from apps.media.services.file_output_guard import FileOutputGuard
 from apps.media.services.media_asset_service import MediaAssetService
+from apps.media.services.media_temp_path_service import MediaTempPathService
 from apps.media.services.subtitle_service import SubtitleService
 from apps.media.services.video_service import VideoService
+from apps.media.storage.key_builder import GeneratedMediaStorageKeyBuilder
+from apps.media.storage.service import GeneratedMediaStorageService
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.pipelines.services.pipeline_state_service import PipelineStateService
 from apps.publishing.services.metadata_service import MetadataService
@@ -604,42 +607,57 @@ def generate_audio(self, content_id: int):
     task_name = "generate_audio"
     log_task_started(task_name, content_id, task_id)
 
+    temp_audio_path = None
+
     try:
         content = get_content(content_id)
         state = PipelineStateService.get_or_create_for_content(content)
         script_payload = get_script_payload(content)
         media_payload = get_media_payload(content)
 
-        existing_audio_path = media_payload.get("audio_path")
+        existing_audio_key = media_payload.get("audio_path")
 
-        if existing_audio_path and media_file_exists(existing_audio_path):
+        if existing_audio_key and GeneratedMediaStorageService.exists(
+            key=existing_audio_key,
+        ):
             add_pipeline_event(
                 content_id=content_id,
                 status="audio_skipped",
-                message="Audio file already exists. Skipping audio generation.",
+                message="Audio object already exists in storage. Skipping audio generation.",
                 metadata={
-                    "audio_path": existing_audio_path,
+                    "audio_key": existing_audio_key,
                     "task_id": task_id,
                 },
             )
 
             logger.info(
-                "Task skipped task=%s task_id=%s content_id=%s reason=audio_exists audio_path=%s",
+                (
+                    "Task skipped task=%s task_id=%s content_id=%s "
+                    "reason=audio_exists audio_key=%s"
+                ),
                 task_name,
                 task_id,
                 content_id,
-                existing_audio_path,
+                existing_audio_key,
             )
 
             schedule_continue_pipeline(content_id)
             return content_id
 
-        if existing_audio_path and not media_file_exists(existing_audio_path):
-            add_missing_file_event(
+        if existing_audio_key and not GeneratedMediaStorageService.exists(
+            key=existing_audio_key,
+        ):
+            add_pipeline_event(
                 content_id=content_id,
-                status="audio_missing_file",
-                label="Audio",
-                path=existing_audio_path,
+                status="audio_missing_storage_object",
+                message=(
+                    "Audio key exists in DB but the object is missing from storage. "
+                    "Regenerating audio."
+                ),
+                metadata={
+                    "audio_key": existing_audio_key,
+                    "task_id": task_id,
+                },
             )
 
         if not state.audio_approved:
@@ -666,25 +684,38 @@ def generate_audio(self, content_id: int):
             },
         )
 
-        audio_path = AudioService.generate(content)
+        temp_audio_path = AudioService.generate(content)
 
         FileOutputGuard.assert_exists_and_not_empty(
-            audio_path,
-            label="Generated audio",
+            temp_audio_path,
+            label="Generated temporary audio",
         )
+
+        audio_key = GeneratedMediaStorageKeyBuilder.content_audio(content.id)
+
+        GeneratedMediaStorageService.upload_file(
+            local_path=temp_audio_path,
+            key=audio_key,
+            content_type="audio/mpeg",
+        )
+
+        if not GeneratedMediaStorageService.exists(key=audio_key):
+            raise ValueError(
+                f"Uploaded audio object does not exist in storage. key={audio_key}"
+            )
 
         media_asset = MediaAssetService.update_for_content(
             content=content,
-            audio_path=audio_path,
+            audio_path=audio_key,
         )
 
         PipelineStateService.mark_completed(
             content=content,
             step=PipelineStep.GENERATE_AUDIO,
             status=ContentStatus.AUDIO_GENERATED,
-            message="Audio generated successfully.",
+            message="Audio generated and stored successfully.",
             metadata={
-                "audio_path": media_asset.audio_path,
+                "audio_key": media_asset.audio_path,
                 "task_id": task_id,
             },
         )
@@ -693,7 +724,7 @@ def generate_audio(self, content_id: int):
             task_name,
             content_id,
             task_id,
-            audio_path=media_asset.audio_path,
+            audio_key=media_asset.audio_path,
         )
 
         schedule_continue_pipeline(content_id)
@@ -717,6 +748,10 @@ def generate_audio(self, content_id: int):
             content_id,
         )
         raise
+
+    finally:
+        if temp_audio_path:
+            MediaTempPathService.remove_file_if_exists(temp_audio_path)
 
 
 @video_task(bind=True)
