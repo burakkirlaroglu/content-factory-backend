@@ -382,3 +382,37 @@ S3_USE_SSL = os.getenv("S3_USE_SSL", "true").lower() == "true"
 S3_PRESIGNED_URL_EXPIRES_SECONDS = int(
     os.getenv("S3_PRESIGNED_URL_EXPIRES_SECONDS", "900")
 )
+
+# ---------------------------------------------------------------------
+# Media pipeline paths
+# ---------------------------------------------------------------------
+
+MEDIA_WORKDIR = os.getenv(
+    "MEDIA_WORKDIR",
+    "/tmp/content-factory",
+)
+
+MEDIA_ASSETS_ROOT = os.getenv(
+    "MEDIA_ASSETS_ROOT",
+    str(BASE_DIR / "assets" / "media"),
+)
+
+MEDIA_BACKGROUND_VIDEO_PATH = os.getenv(
+    "MEDIA_BACKGROUND_VIDEO_PATH",
+    str(Path(MEDIA_ASSETS_ROOT) / "backgrounds" / "default-background.mp4"),
+)
+
+MEDIA_INTRO_MUSIC_PATH = os.getenv(
+    "MEDIA_INTRO_MUSIC_PATH",
+    str(Path(MEDIA_ASSETS_ROOT) / "music" / "intro.mp3"),
+)
+
+MEDIA_OUTRO_MUSIC_PATH = os.getenv(
+    "MEDIA_OUTRO_MUSIC_PATH",
+    str(Path(MEDIA_ASSETS_ROOT) / "music" / "outro.mp3"),
+)
+
+MEDIA_BACKGROUND_MUSIC_PATH = os.getenv(
+    "MEDIA_BACKGROUND_MUSIC_PATH",
+    str(Path(MEDIA_ASSETS_ROOT) / "music" / "background.mp3"),
+)

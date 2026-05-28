@@ -25,20 +25,33 @@ db.sqlite3
 .vscode/
 
 # Generated media outputs
-outputs
-outputs/audio/
-outputs/videos/
-outputs/subtitles/
-outputs/temp/
-outputs/intro/
-outputs/logos/
-outputs/backgrounds/
-outputs/music/
+outputs/
 outputs/**/*.mp3
 outputs/**/*.mp4
 outputs/**/*.wav
 outputs/**/*.ass
 outputs/**/*.srt
+
+# Keep source assets versioned
+!assets/
+!assets/media/
+!assets/media/backgrounds/
+!assets/media/music/
+!assets/media/fonts/
+
+# Generated/runtime files
+/media/
+/outputs/
+/backups/
+/tmp/
+
+# Keep Django app modules tracked
+!/apps/media/
+!/apps/media/**
+/apps/media/tests/__pycache__/
+/apps/media/services/__pycache__/
+/apps/media/migrations/__pycache__/
+/apps/media/__pycache__/
 
 # Runtime / collected files
 staticfiles/
