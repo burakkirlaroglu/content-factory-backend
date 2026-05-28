@@ -1,10 +1,10 @@
 # apps/media/services/subtitle_service.py
 
 import textwrap
-from pathlib import Path
 
 from django.conf import settings
 
+from apps.media.services.media_temp_path_service import MediaTempPathService
 from apps.scripts.services.script_data_service import ScriptDataService
 
 
@@ -64,7 +64,11 @@ class SubtitleService:
         return chunks
 
     @staticmethod
-    def _split_timing(start: float, end: float, chunks: list[str]) -> list[tuple[float, float, str]]:
+    def _split_timing(
+        start: float,
+        end: float,
+        chunks: list[str],
+    ) -> list[tuple[float, float, str]]:
         total_duration = max(end - start, 0.1)
 
         word_counts = [max(len(chunk.split()), 1) for chunk in chunks]
@@ -109,12 +113,14 @@ class SubtitleService:
             )
 
             for chunk_start, chunk_end, chunk_text in timed_chunks:
-                events.append({
-                    "speaker": speaker,
-                    "text": chunk_text,
-                    "start": chunk_start,
-                    "end": chunk_end,
-                })
+                events.append(
+                    {
+                        "speaker": speaker,
+                        "text": chunk_text,
+                        "start": chunk_start,
+                        "end": chunk_end,
+                    }
+                )
 
         return events
 
@@ -126,10 +132,8 @@ class SubtitleService:
         if not timeline:
             raise ValueError("Cannot generate subtitles because timeline is empty.")
 
-        output_dir = Path(settings.BASE_DIR) / "outputs" / "subtitles"
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        file_path = output_dir / f"content_{content.id}.ass"
+        file_path = MediaTempPathService.content_subtitle_path(content.id)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
 
         if file_path.exists():
             file_path.unlink()
@@ -149,16 +153,12 @@ class SubtitleService:
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
             "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
             "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-
             "Style: Default,Arial,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
             "0,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1",
-
             "Style: Title,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
             "1,0,0,0,100,100,0,0,1,2,1,5,60,60,40,1",
-
             "Style: TitleSub,Arial,26,&H00FFF2CC,&H000000FF,&H00000000,&H64000000,"
             "0,0,0,0,100,100,0,0,1,2,1,5,60,60,90,1",
-
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
