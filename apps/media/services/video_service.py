@@ -6,38 +6,29 @@ from pathlib import Path
 
 from django.conf import settings
 
-from apps.media.services.media_asset_service import MediaAssetService
+from apps.media.services.media_asset_path_service import MediaAssetPathService
+from apps.media.services.media_temp_path_service import MediaTempPathService
 
 
 class VideoService:
     @classmethod
-    def render(cls, content):
-        base_dir = Path(settings.BASE_DIR)
+    def render(
+        cls,
+        content,
+        *,
+        speech_audio_path: str | Path,
+        subtitle_path: str | Path,
+    ):
+        speech_audio_path = Path(speech_audio_path)
+        subtitle_path = Path(subtitle_path)
 
-        output_dir = base_dir / "outputs" / "videos"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        render_workdir = MediaTempPathService.get_content_workdir(content.id) / "video"
+        render_workdir.mkdir(parents=True, exist_ok=True)
 
-        temp_dir = base_dir / "outputs" / "temp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-
-        background_path = base_dir / "outputs" / "backgrounds" / "bg.mp4"
-        intro_video_path = base_dir / "outputs" / "intro" / "intro_silent.mp4"
-
-        intro_music_path = base_dir / "outputs" / "music" / "intro.mp3"
-        outro_music_path = base_dir / "outputs" / "music" / "outro.mp3"
-
-        media_payload = MediaAssetService.get_payload_for_content(content)
-
-        speech_audio_path = cls._resolve_media_path(
-            media_payload.get("audio_path"),
-            field_name="audio_path",
-            content_id=content.id,
-        )
-        subtitle_path = cls._resolve_media_path(
-            media_payload.get("subtitle_path"),
-            field_name="subtitle_path",
-            content_id=content.id,
-        )
+        background_path = MediaAssetPathService.get_background_video_path()
+        intro_video_path = MediaAssetPathService.get_intro_video_path()
+        intro_music_path = MediaAssetPathService.get_intro_music_path()
+        outro_music_path = MediaAssetPathService.get_outro_music_path()
 
         cls._ensure_file_exists(background_path, "Background video")
         cls._ensure_file_exists(intro_video_path, "Intro video")
@@ -46,8 +37,12 @@ class VideoService:
         cls._ensure_file_exists(speech_audio_path, "Speech audio")
         cls._ensure_file_exists(subtitle_path, "Subtitle file")
 
-        final_audio_path = temp_dir / f"content_{content.id}_final_audio.mp3"
-        output_path = output_dir / f"content_{content.id}.mp4"
+        final_audio_path = render_workdir / "final_audio.mp3"
+        output_path = MediaTempPathService.content_video_path(content.id)
+
+        for path in [final_audio_path, output_path]:
+            if path.exists():
+                path.unlink()
 
         intro_duration = float(getattr(settings, "INTRO_DURATION_SECONDS", 5.0))
         outro_duration = float(getattr(settings, "OUTRO_DURATION_SECONDS", 6.0))
@@ -119,25 +114,12 @@ class VideoService:
         return str(output_path)
 
     @staticmethod
-    def _resolve_media_path(value, field_name: str, content_id: int) -> Path:
-        if not value:
-            raise ValueError(
-                f"Cannot render video because {field_name} is empty. "
-                f"content_id={content_id}"
-            )
-
-        path = Path(str(value))
-
-        if path.is_absolute():
-            return path
-
-        base_dir = Path(settings.BASE_DIR)
-        return (base_dir / path).resolve()
-
-    @staticmethod
     def _ensure_file_exists(path: Path, label: str) -> None:
         if not path.exists():
             raise FileNotFoundError(f"{label} not found: {path}")
+
+        if not path.is_file():
+            raise FileNotFoundError(f"{label} is not a file: {path}")
 
     @staticmethod
     def _escape_ass_path(path: Path) -> str:

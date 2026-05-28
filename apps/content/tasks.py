@@ -915,59 +915,99 @@ def render_video(self, content_id: int):
     task_name = "render_video"
     log_task_started(task_name, content_id, task_id)
 
+    temp_audio_path = None
+    temp_subtitle_path = None
+    temp_video_path = None
+
     try:
         content = get_content(content_id)
         media_payload = get_media_payload(content)
 
-        existing_video_path = media_payload.get("video_path")
+        existing_video_key = media_payload.get("video_path")
 
-        if existing_video_path and media_file_exists(existing_video_path):
+        if existing_video_key and GeneratedMediaStorageService.exists(
+            key=existing_video_key,
+        ):
             add_pipeline_event(
                 content_id=content_id,
                 status="video_skipped",
-                message="Video file already exists. Skipping video render.",
+                message="Video object already exists in storage. Skipping video render.",
                 metadata={
-                    "video_path": existing_video_path,
+                    "video_key": existing_video_key,
                     "task_id": task_id,
                 },
             )
 
             logger.info(
-                "Task skipped task=%s task_id=%s content_id=%s reason=video_exists video_path=%s",
+                (
+                    "Task skipped task=%s task_id=%s content_id=%s "
+                    "reason=video_exists video_key=%s"
+                ),
                 task_name,
                 task_id,
                 content_id,
-                existing_video_path,
+                existing_video_key,
             )
 
             schedule_continue_pipeline(content_id)
             return content_id
 
-        if existing_video_path and not media_file_exists(existing_video_path):
-            add_missing_file_event(
+        if existing_video_key and not GeneratedMediaStorageService.exists(
+            key=existing_video_key,
+        ):
+            add_pipeline_event(
                 content_id=content_id,
-                status="video_missing_file",
-                label="Video",
-                path=existing_video_path,
+                status="video_missing_storage_object",
+                message=(
+                    "Video key exists in DB but the object is missing from storage. "
+                    "Regenerating video."
+                ),
+                metadata={
+                    "video_key": existing_video_key,
+                    "task_id": task_id,
+                },
             )
 
-        audio_path = media_payload.get("audio_path")
-        subtitle_path = media_payload.get("subtitle_path")
+        audio_key = media_payload.get("audio_path")
+        subtitle_key = media_payload.get("subtitle_path")
 
-        if not audio_path:
+        if not audio_key:
             raise ValueError("Cannot render video because audio_path is empty.")
 
-        if not subtitle_path:
+        if not subtitle_key:
             raise ValueError("Cannot render video because subtitle_path is empty.")
 
-        FileOutputGuard.assert_exists_and_not_empty(
-            audio_path,
-            label="Audio required for video render",
+        if not GeneratedMediaStorageService.exists(key=audio_key):
+            raise ValueError(
+                f"Cannot render video because audio object is missing. "
+                f"audio_key={audio_key}"
+            )
+
+        if not GeneratedMediaStorageService.exists(key=subtitle_key):
+            raise ValueError(
+                f"Cannot render video because subtitle object is missing. "
+                f"subtitle_key={subtitle_key}"
+            )
+
+        temp_audio_path = MediaTempPathService.content_audio_path(content.id)
+        temp_subtitle_path = MediaTempPathService.content_subtitle_path(content.id)
+
+        GeneratedMediaStorageService.download_file(
+            key=audio_key,
+            destination_path=temp_audio_path,
+        )
+        GeneratedMediaStorageService.download_file(
+            key=subtitle_key,
+            destination_path=temp_subtitle_path,
         )
 
         FileOutputGuard.assert_exists_and_not_empty(
-            subtitle_path,
-            label="Subtitle required for video render",
+            temp_audio_path,
+            label="Temporary audio required for video render",
+        )
+        FileOutputGuard.assert_exists_and_not_empty(
+            temp_subtitle_path,
+            label="Temporary subtitle required for video render",
         )
 
         add_pipeline_event(
@@ -975,31 +1015,48 @@ def render_video(self, content_id: int):
             status=ContentStatus.VIDEO_RENDERING,
             message="Video rendering started.",
             metadata={
-                "audio_path": audio_path,
-                "subtitle_path": subtitle_path,
+                "audio_key": audio_key,
+                "subtitle_key": subtitle_key,
                 "task_id": task_id,
             },
         )
 
-        video_path = VideoService.render(content)
+        temp_video_path = VideoService.render(
+            content,
+            speech_audio_path=temp_audio_path,
+            subtitle_path=temp_subtitle_path,
+        )
 
         FileOutputGuard.assert_exists_and_not_empty(
-            video_path,
-            label="Generated video",
+            temp_video_path,
+            label="Generated temporary video",
         )
+
+        video_key = GeneratedMediaStorageKeyBuilder.content_video(content.id)
+
+        GeneratedMediaStorageService.upload_file(
+            local_path=temp_video_path,
+            key=video_key,
+            content_type="video/mp4",
+        )
+
+        if not GeneratedMediaStorageService.exists(key=video_key):
+            raise ValueError(
+                f"Uploaded video object does not exist in storage. key={video_key}"
+            )
 
         media_asset = MediaAssetService.update_for_content(
             content=content,
-            video_path=video_path,
+            video_path=video_key,
         )
 
         PipelineStateService.mark_completed(
             content=content,
             step=PipelineStep.RENDER_VIDEO,
             status=ContentStatus.VIDEO_RENDERED,
-            message="Video rendered successfully.",
+            message="Video rendered and stored successfully.",
             metadata={
-                "video_path": media_asset.video_path,
+                "video_key": media_asset.video_path,
                 "task_id": task_id,
             },
         )
@@ -1008,7 +1065,7 @@ def render_video(self, content_id: int):
             task_name,
             content_id,
             task_id,
-            video_path=media_asset.video_path,
+            video_key=media_asset.video_path,
         )
 
         schedule_continue_pipeline(content_id)
@@ -1031,6 +1088,11 @@ def render_video(self, content_id: int):
             content_id,
         )
         raise
+
+    finally:
+        for path in [temp_audio_path, temp_subtitle_path, temp_video_path]:
+            if path:
+                MediaTempPathService.remove_file_if_exists(path)
 
 
 @llm_task(bind=True)

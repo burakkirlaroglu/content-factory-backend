@@ -21,6 +21,10 @@ class MediaAssetPathService:
         return Path(settings.MEDIA_ASSETS_ROOT)
 
     @staticmethod
+    def get_intro_video_path() -> Path:
+        return Path(settings.MEDIA_INTRO_VIDEO_PATH)
+
+    @staticmethod
     def get_background_video_path() -> Path:
         return Path(settings.MEDIA_BACKGROUND_VIDEO_PATH)
 

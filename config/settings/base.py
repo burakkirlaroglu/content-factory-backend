@@ -416,3 +416,8 @@ MEDIA_BACKGROUND_MUSIC_PATH = os.getenv(
     "MEDIA_BACKGROUND_MUSIC_PATH",
     str(Path(MEDIA_ASSETS_ROOT) / "music" / "background.mp3"),
 )
+
+MEDIA_INTRO_VIDEO_PATH = os.getenv(
+    "MEDIA_INTRO_VIDEO_PATH",
+    str(Path(MEDIA_ASSETS_ROOT) / "backgrounds" / "intro-silent.mp4"),
+)
