@@ -14,4 +14,3 @@ volumes:
   redis_data:
   staticfiles:
   media_files:
-  output_files:

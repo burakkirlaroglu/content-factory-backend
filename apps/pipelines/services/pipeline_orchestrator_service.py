@@ -100,7 +100,7 @@ class PipelineOrchestratorService:
         if content.status != ContentStatus.DONE:
             return PipelineDecision(
                 step=PipelineStep.FINALIZE,
-                reason="All required outputs exist. Content should be finalized.",
+                reason="All required generated media objects exist. Content should be finalized.",
             )
 
         return PipelineDecision(

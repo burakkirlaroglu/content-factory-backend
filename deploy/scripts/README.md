@@ -20,8 +20,12 @@ backups/postgres/postgres_content_factory_20260525_000000.dump.gz
 `backup_files.sh` backs up generated files if they exist:
 
 * `media/`
-* `outputs/`
 * `config/youtube/token.json`
+
+Generated media files are no longer backed up from `outputs/`.
+
+Permanent generated media is stored through the configured storage backend.
+Temporary render files are written under `MEDIA_WORKDIR` and should not be treated as backup artifacts.
 
 Output example:
 

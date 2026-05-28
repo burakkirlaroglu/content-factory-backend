@@ -21,8 +21,8 @@ if [ -d "media" ]; then
   FILES_TO_BACKUP+=("media")
 fi
 
-if [ -d "outputs" ]; then
-  FILES_TO_BACKUP+=("outputs")
+if [ -d "assets" ]; then
+  FILES_TO_BACKUP+=("assets")
 fi
 
 if [ -f "config/youtube/token.json" ]; then
