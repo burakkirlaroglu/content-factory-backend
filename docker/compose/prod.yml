@@ -75,4 +75,21 @@ services:
       options:
         max-size: "50m"
         max-file: "5"
-    # Redis prod için şimdilik internal kalıyor.
+
+  minio:
+    env_file:
+      - ../../.env.prod
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  minio-init:
+    env_file:
+      - ../../.env.prod
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

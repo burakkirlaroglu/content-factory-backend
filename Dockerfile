@@ -21,7 +21,7 @@ RUN pip install --upgrade pip \
 
 COPY . /app/
 
-RUN mkdir -p /app/staticfiles /app/media /app/outputs
+RUN mkdir -p /app/staticfiles /app/media /tmp/content-factory
 
 EXPOSE 8000
 

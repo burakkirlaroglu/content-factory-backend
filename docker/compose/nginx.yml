@@ -1,13 +1,12 @@
 services:
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.27.5-alpine
     restart: unless-stopped
     depends_on:
-      - web
+      web:
+        condition: service_started
     ports:
       - "80:80"
-      # HTTPS aşamasında açacağız:
-      # - "443:443"
     volumes:
       - ../../deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - staticfiles:/app/staticfiles:ro
@@ -15,8 +14,8 @@ services:
     networks:
       - public_net
     healthcheck:
-      test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost/nginx-health >/dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5
-      start_period: 20s
+      start_period: 10s

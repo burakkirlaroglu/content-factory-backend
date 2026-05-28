@@ -12,6 +12,8 @@ COMPOSE_PROD = docker compose \
 	-f docker/compose/base.yml \
 	-f docker/compose/postgres.yml \
 	-f docker/compose/redis.yml \
+	-f docker/compose/minio.yml \
+	-f docker/compose/minio-init.yml \
 	-f docker/compose/django.yml \
 	-f docker/compose/workers.yml \
 	-f docker/compose/nginx.yml \
@@ -67,3 +69,9 @@ prod-migrate-run:
 
 prod-collectstatic-run:
 	$(COMPOSE_PROD) --env-file .env.prod run --rm web python manage.py collectstatic --noinput
+
+prod-config:
+	$(COMPOSE_PROD) config
+
+prod-exec-web:
+	$(COMPOSE_PROD) exec web python manage.py check --deploy
