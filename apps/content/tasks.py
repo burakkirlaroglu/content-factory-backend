@@ -760,20 +760,27 @@ def generate_subtitle(self, content_id: int):
     task_name = "generate_subtitle"
     log_task_started(task_name, content_id, task_id)
 
+    temp_subtitle_path = None
+
     try:
         content = get_content(content_id)
         media_payload = get_media_payload(content)
         script_payload = get_script_payload(content)
 
-        existing_subtitle_path = media_payload.get("subtitle_path")
+        existing_subtitle_key = media_payload.get("subtitle_path")
 
-        if existing_subtitle_path and media_file_exists(existing_subtitle_path):
+        if existing_subtitle_key and GeneratedMediaStorageService.exists(
+            key=existing_subtitle_key,
+        ):
             add_pipeline_event(
                 content_id=content_id,
                 status="subtitle_skipped",
-                message="Subtitle file already exists. Skipping subtitle generation.",
+                message=(
+                    "Subtitle object already exists in storage. "
+                    "Skipping subtitle generation."
+                ),
                 metadata={
-                    "subtitle_path": existing_subtitle_path,
+                    "subtitle_key": existing_subtitle_key,
                     "task_id": task_id,
                 },
             )
@@ -781,34 +788,43 @@ def generate_subtitle(self, content_id: int):
             logger.info(
                 (
                     "Task skipped task=%s task_id=%s content_id=%s "
-                    "reason=subtitle_exists subtitle_path=%s"
+                    "reason=subtitle_exists subtitle_key=%s"
                 ),
                 task_name,
                 task_id,
                 content_id,
-                existing_subtitle_path,
+                existing_subtitle_key,
             )
 
             schedule_continue_pipeline(content_id)
             return content_id
 
-        if existing_subtitle_path and not media_file_exists(existing_subtitle_path):
-            add_missing_file_event(
+        if existing_subtitle_key and not GeneratedMediaStorageService.exists(
+            key=existing_subtitle_key,
+        ):
+            add_pipeline_event(
                 content_id=content_id,
-                status="subtitle_missing_file",
-                label="Subtitle",
-                path=existing_subtitle_path,
+                status="subtitle_missing_storage_object",
+                message=(
+                    "Subtitle key exists in DB but the object is missing from storage. "
+                    "Regenerating subtitle."
+                ),
+                metadata={
+                    "subtitle_key": existing_subtitle_key,
+                    "task_id": task_id,
+                },
             )
 
-        audio_path = media_payload.get("audio_path")
+        audio_key = media_payload.get("audio_path")
 
-        if not audio_path:
+        if not audio_key:
             raise ValueError("Cannot generate subtitle because audio_path is empty.")
 
-        FileOutputGuard.assert_exists_and_not_empty(
-            audio_path,
-            label="Audio required for subtitle generation",
-        )
+        if not GeneratedMediaStorageService.exists(key=audio_key):
+            raise ValueError(
+                f"Cannot generate subtitle because audio object is missing. "
+                f"audio_key={audio_key}"
+            )
 
         if not script_payload["timeline"]:
             raise ValueError("Cannot generate subtitle because timeline is empty.")
@@ -818,30 +834,44 @@ def generate_subtitle(self, content_id: int):
             status=ContentStatus.SUBTITLE_GENERATING,
             message="Subtitle generation started.",
             metadata={
-                "audio_path": audio_path,
+                "audio_key": audio_key,
                 "task_id": task_id,
             },
         )
 
-        subtitle_path = SubtitleService.generate(content)
+        temp_subtitle_path = SubtitleService.generate(content)
 
         FileOutputGuard.assert_exists_and_not_empty(
-            subtitle_path,
-            label="Generated subtitle",
+            temp_subtitle_path,
+            label="Generated temporary subtitle",
         )
+
+        subtitle_key = GeneratedMediaStorageKeyBuilder.content_subtitle(content.id)
+
+        GeneratedMediaStorageService.upload_file(
+            local_path=temp_subtitle_path,
+            key=subtitle_key,
+            content_type="text/plain",
+        )
+
+        if not GeneratedMediaStorageService.exists(key=subtitle_key):
+            raise ValueError(
+                f"Uploaded subtitle object does not exist in storage. "
+                f"key={subtitle_key}"
+            )
 
         media_asset = MediaAssetService.update_for_content(
             content=content,
-            subtitle_path=subtitle_path,
+            subtitle_path=subtitle_key,
         )
 
         PipelineStateService.mark_completed(
             content=content,
             step=PipelineStep.GENERATE_SUBTITLE,
             status=ContentStatus.SUBTITLE_GENERATED,
-            message="Subtitle generated successfully.",
+            message="Subtitle generated and stored successfully.",
             metadata={
-                "subtitle_path": media_asset.subtitle_path,
+                "subtitle_key": media_asset.subtitle_path,
                 "task_id": task_id,
             },
         )
@@ -850,7 +880,7 @@ def generate_subtitle(self, content_id: int):
             task_name,
             content_id,
             task_id,
-            subtitle_path=media_asset.subtitle_path,
+            subtitle_key=media_asset.subtitle_path,
         )
 
         schedule_continue_pipeline(content_id)
@@ -873,6 +903,10 @@ def generate_subtitle(self, content_id: int):
             content_id,
         )
         raise
+
+    finally:
+        if temp_subtitle_path:
+            MediaTempPathService.remove_file_if_exists(temp_subtitle_path)
 
 
 @video_task(bind=True)
