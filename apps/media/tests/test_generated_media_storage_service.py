@@ -12,22 +12,24 @@ def test_local_storage_upload_and_exists(tmp_path):
     source.parent.mkdir(parents=True)
     source.write_bytes(b"fake-video")
 
+    key = "contents/1/videos/video.mp4"
+
     with override_settings(
         STORAGE_BACKEND="local",
         LOCAL_STORAGE_ROOT=tmp_path,
         LOCAL_STORAGE_BASE_URL="http://localhost",
     ):
-        key = GeneratedMediaStorageService.upload_file(
+        uploaded_key = GeneratedMediaStorageService.upload_file(
             local_path=source,
-            key="outputs/content/1/video.mp4",
+            key=key,
             content_type="video/mp4",
         )
 
-        assert key == "outputs/content/1/video.mp4"
+        assert uploaded_key == key
         assert GeneratedMediaStorageService.exists(key=key) is True
 
         url = GeneratedMediaStorageService.get_url(key=key)
-        assert url == "http://localhost/outputs/content/1/video.mp4"
+        assert url == "http://localhost/contents/1/videos/video.mp4"
 
 
 def test_local_storage_upload_rejects_missing_file(tmp_path):
@@ -41,12 +43,14 @@ def test_local_storage_upload_rejects_missing_file(tmp_path):
         with pytest.raises(ObjectNotFoundError):
             GeneratedMediaStorageService.upload_file(
                 local_path=missing_file,
-                key="outputs/content/1/video.mp4",
+                key="contents/1/videos/video.mp4",
             )
 
 
 def test_local_storage_download_file(tmp_path):
-    source = tmp_path / "outputs" / "content" / "1" / "video.mp4"
+    key = "contents/1/videos/video.mp4"
+
+    source = tmp_path / key
     source.parent.mkdir(parents=True)
     source.write_bytes(b"fake-video")
 
@@ -58,7 +62,7 @@ def test_local_storage_download_file(tmp_path):
         LOCAL_STORAGE_BASE_URL="http://localhost",
     ):
         result = GeneratedMediaStorageService.download_file(
-            key="outputs/content/1/video.mp4",
+            key=key,
             destination_path=destination,
         )
 

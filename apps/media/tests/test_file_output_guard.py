@@ -1,7 +1,5 @@
 # apps/media/tests/test_file_output_guard.py
 
-from pathlib import Path
-
 import pytest
 from django.test import override_settings
 
@@ -19,8 +17,8 @@ def test_file_output_guard_returns_false_for_empty_path():
     assert FileOutputGuard.exists_and_not_empty("") is False
 
 
-def test_file_output_guard_resolves_relative_path(tmp_path):
-    relative_path = "outputs/audio/test.mp3"
+def test_file_output_guard_resolves_relative_temp_path(tmp_path):
+    relative_path = "tmp/content-factory/audio/test.mp3"
 
     with override_settings(BASE_DIR=tmp_path):
         resolved = FileOutputGuard.resolve_path(relative_path)
@@ -36,52 +34,64 @@ def test_file_output_guard_keeps_absolute_path(tmp_path):
     assert resolved == absolute_path
 
 
-def test_file_output_guard_detects_existing_non_empty_file(tmp_path):
-    file_path = tmp_path / "outputs" / "audio" / "test.mp3"
+def test_file_output_guard_detects_existing_non_empty_temp_file(tmp_path):
+    file_path = tmp_path / "tmp" / "content-factory" / "audio" / "test.mp3"
     file_path.parent.mkdir(parents=True)
     file_path.write_bytes(b"fake-audio")
 
     with override_settings(BASE_DIR=tmp_path):
-        assert FileOutputGuard.exists("outputs/audio/test.mp3") is True
-        assert FileOutputGuard.exists_and_not_empty("outputs/audio/test.mp3") is True
-
-
-def test_file_output_guard_detects_missing_file(tmp_path):
-    with override_settings(BASE_DIR=tmp_path):
-        assert FileOutputGuard.exists("outputs/audio/missing.mp3") is False
+        assert FileOutputGuard.exists("tmp/content-factory/audio/test.mp3") is True
         assert (
-            FileOutputGuard.exists_and_not_empty("outputs/audio/missing.mp3")
+            FileOutputGuard.exists_and_not_empty(
+                "tmp/content-factory/audio/test.mp3"
+            )
+            is True
+        )
+
+
+def test_file_output_guard_detects_missing_temp_file(tmp_path):
+    with override_settings(BASE_DIR=tmp_path):
+        assert FileOutputGuard.exists("tmp/content-factory/audio/missing.mp3") is False
+        assert (
+            FileOutputGuard.exists_and_not_empty(
+                "tmp/content-factory/audio/missing.mp3"
+            )
             is False
         )
 
 
-def test_file_output_guard_detects_empty_file(tmp_path):
-    file_path = tmp_path / "outputs" / "audio" / "empty.mp3"
+def test_file_output_guard_detects_empty_temp_file(tmp_path):
+    file_path = tmp_path / "tmp" / "content-factory" / "audio" / "empty.mp3"
     file_path.parent.mkdir(parents=True)
     file_path.write_bytes(b"")
 
     with override_settings(BASE_DIR=tmp_path):
-        assert FileOutputGuard.exists("outputs/audio/empty.mp3") is True
-        assert FileOutputGuard.exists_and_not_empty("outputs/audio/empty.mp3") is False
+        assert FileOutputGuard.exists("tmp/content-factory/audio/empty.mp3") is True
+        assert (
+            FileOutputGuard.exists_and_not_empty(
+                "tmp/content-factory/audio/empty.mp3"
+            )
+            is False
+        )
 
 
-def test_file_output_guard_raises_for_missing_file(tmp_path):
+def test_file_output_guard_raises_for_missing_temp_file(tmp_path):
     with override_settings(BASE_DIR=tmp_path):
         with pytest.raises(GeneratedFileMissingError):
             FileOutputGuard.assert_exists_and_not_empty(
-                "outputs/audio/missing.mp3",
+                "tmp/content-factory/audio/missing.mp3",
                 label="Audio",
             )
 
 
-def test_file_output_guard_raises_for_empty_file(tmp_path):
-    file_path = tmp_path / "outputs" / "audio" / "empty.mp3"
+def test_file_output_guard_raises_for_empty_temp_file(tmp_path):
+    file_path = tmp_path / "tmp" / "content-factory" / "audio" / "empty.mp3"
     file_path.parent.mkdir(parents=True)
     file_path.write_bytes(b"")
 
     with override_settings(BASE_DIR=tmp_path):
         with pytest.raises(GeneratedFileEmptyError):
             FileOutputGuard.assert_exists_and_not_empty(
-                "outputs/audio/empty.mp3",
+                "tmp/content-factory/audio/empty.mp3",
                 label="Audio",
             )
