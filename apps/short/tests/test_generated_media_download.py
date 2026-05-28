@@ -1,3 +1,5 @@
+# apps/short/tests/test_generated_media_download.py
+
 import pytest
 from django.test import override_settings
 from django.urls import reverse
@@ -29,23 +31,33 @@ def create_short_for_content(
     )
 
 
+def write_storage_file(tmp_path, key: str, content: bytes = b"fake-short-video"):
+    file_path = tmp_path / key
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(content)
+    return file_path
+
+
 @pytest.mark.django_db
 def test_owner_can_download_generated_short_video(
     editor_client,
     editor_user,
     tmp_path,
 ):
-    file_path = tmp_path / "outputs" / "shorts" / "short-video.mp4"
-    file_path.parent.mkdir(parents=True)
-    file_path.write_bytes(b"fake-short-video")
+    storage_key = "shorts/1/videos/video.mp4"
+    write_storage_file(tmp_path, storage_key, b"fake-short-video")
 
     content = create_content(created_by=editor_user)
     short = create_short_for_content(
         content=content,
-        video_path="outputs/shorts/short-video.mp4",
+        video_path=storage_key,
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = editor_client.get(
             reverse(
                 "short-generated-media-download",
@@ -67,17 +79,20 @@ def test_admin_can_download_other_users_generated_short_video(
     editor_user,
     tmp_path,
 ):
-    file_path = tmp_path / "outputs" / "shorts" / "short-video.mp4"
-    file_path.parent.mkdir(parents=True)
-    file_path.write_bytes(b"fake-short-video")
+    storage_key = "shorts/1/videos/video.mp4"
+    write_storage_file(tmp_path, storage_key, b"fake-short-video")
 
     content = create_content(created_by=editor_user)
     short = create_short_for_content(
         content=content,
-        video_path="outputs/shorts/short-video.mp4",
+        video_path=storage_key,
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = admin_client.get(
             reverse(
                 "short-generated-media-download",
@@ -97,17 +112,20 @@ def test_non_owner_cannot_download_generated_short_video(
     editor_user,
     tmp_path,
 ):
-    file_path = tmp_path / "outputs" / "shorts" / "short-video.mp4"
-    file_path.parent.mkdir(parents=True)
-    file_path.write_bytes(b"fake-short-video")
+    storage_key = "shorts/1/videos/video.mp4"
+    write_storage_file(tmp_path, storage_key, b"fake-short-video")
 
     content = create_content(created_by=editor_user)
     short = create_short_for_content(
         content=content,
-        video_path="outputs/shorts/short-video.mp4",
+        video_path=storage_key,
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = viewer_client.get(
             reverse(
                 "short-generated-media-download",
@@ -151,10 +169,14 @@ def test_short_download_returns_404_when_file_does_not_exist(
     content = create_content(created_by=editor_user)
     short = create_short_for_content(
         content=content,
-        video_path="outputs/shorts/missing.mp4",
+        video_path="shorts/1/videos/missing.mp4",
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = editor_client.get(
             reverse(
                 "short-generated-media-download",

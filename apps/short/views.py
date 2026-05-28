@@ -12,6 +12,8 @@ from apps.accounts.permissions import CanViewContent, CanGenerateContent, CanDow
 from apps.accounts.throttles import ReadRateThrottle, GenerationRateThrottle
 from apps.content.models import Content
 from apps.media.services.file_output_guard import GeneratedFileMissingError, GeneratedFileEmptyError, FileOutputGuard
+from apps.media.services.media_temp_path_service import MediaTempPathService
+from apps.media.storage.service import GeneratedMediaStorageService
 from apps.short.models import ContentShort
 from apps.short.serializers import (
     ContentShortSerializer,
@@ -122,6 +124,8 @@ class ContentShortGeneratedMediaDownloadAPIView(APIView):
     Supported asset types:
     - audio
     - video
+
+    Generated media values are treated as storage keys.
     """
 
     permission_classes = [CanDownloadGeneratedMedia]
@@ -135,6 +139,11 @@ class ContentShortGeneratedMediaDownloadAPIView(APIView):
     CONTENT_TYPE_MAP = {
         "audio": "audio/mpeg",
         "video": "video/mp4",
+    }
+
+    FILENAME_MAP = {
+        "audio": "short-audio.mp3",
+        "video": "short-video.mp4",
     }
 
     def get(self, request, short_id, asset_type):
@@ -154,9 +163,9 @@ class ContentShortGeneratedMediaDownloadAPIView(APIView):
         self.check_object_permissions(request, short)
 
         asset_field = self.ASSET_FIELD_MAP[asset_type]
-        asset_path = getattr(short, asset_field, None)
+        asset_key = getattr(short, asset_field, None)
 
-        if not asset_path:
+        if not asset_key:
             raise NotFound(
                 {
                     "detail": f"{asset_type} file is not available.",
@@ -164,26 +173,35 @@ class ContentShortGeneratedMediaDownloadAPIView(APIView):
                 }
             )
 
-        try:
-            file_path = FileOutputGuard.assert_exists_and_not_empty(
-                asset_path,
-                label=f"Generated short {asset_type}",
-            )
-        except (GeneratedFileMissingError, GeneratedFileEmptyError) as exc:
+        if not GeneratedMediaStorageService.exists(key=asset_key):
             raise NotFound(
                 {
-                    "detail": str(exc),
+                    "detail": f"{asset_type} object does not exist in storage.",
                     "asset_type": asset_type,
-                    "path": asset_path,
+                    "key": asset_key,
                 }
-            ) from exc
+            )
 
-        filename = Path(file_path).name
+        destination_path = (
+            MediaTempPathService.get_short_workdir(short.id)
+            / "downloads"
+            / self.FILENAME_MAP[asset_type]
+        )
+
+        downloaded_path = GeneratedMediaStorageService.download_file(
+            key=asset_key,
+            destination_path=destination_path,
+        )
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            downloaded_path,
+            label=f"Downloaded short {asset_type}",
+        )
 
         return FileResponse(
-            open(file_path, "rb"),
+            open(downloaded_path, "rb"),
             as_attachment=True,
-            filename=filename,
+            filename=self.FILENAME_MAP[asset_type],
             content_type=self.CONTENT_TYPE_MAP.get(
                 asset_type,
                 "application/octet-stream",

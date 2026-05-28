@@ -8,24 +8,34 @@ from apps.content.tests.factories import create_content
 from apps.media.services.media_asset_service import MediaAssetService
 
 
+def write_storage_file(tmp_path, key: str, content: bytes = b"fake-video"):
+    file_path = tmp_path / key
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(content)
+    return file_path
+
+
 @pytest.mark.django_db
 def test_owner_can_download_generated_video(
     editor_client,
     editor_user,
     tmp_path,
 ):
-    file_path = tmp_path / "outputs" / "content" / "video.mp4"
-    file_path.parent.mkdir(parents=True)
-    file_path.write_bytes(b"fake-video")
+    storage_key = "contents/1/videos/video.mp4"
+    write_storage_file(tmp_path, storage_key, b"fake-video")
 
     content = create_content(created_by=editor_user)
 
     MediaAssetService.update_for_content(
         content=content,
-        video_path="outputs/content/video.mp4",
+        video_path=storage_key,
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = editor_client.get(
             reverse(
                 "content-generated-media-download",
@@ -47,18 +57,21 @@ def test_admin_can_download_other_users_generated_video(
     editor_user,
     tmp_path,
 ):
-    file_path = tmp_path / "outputs" / "content" / "video.mp4"
-    file_path.parent.mkdir(parents=True)
-    file_path.write_bytes(b"fake-video")
+    storage_key = "contents/1/videos/video.mp4"
+    write_storage_file(tmp_path, storage_key, b"fake-video")
 
     content = create_content(created_by=editor_user)
 
     MediaAssetService.update_for_content(
         content=content,
-        video_path="outputs/content/video.mp4",
+        video_path=storage_key,
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = admin_client.get(
             reverse(
                 "content-generated-media-download",
@@ -78,18 +91,21 @@ def test_non_owner_cannot_download_generated_video(
     editor_user,
     tmp_path,
 ):
-    file_path = tmp_path / "outputs" / "content" / "video.mp4"
-    file_path.parent.mkdir(parents=True)
-    file_path.write_bytes(b"fake-video")
+    storage_key = "contents/1/videos/video.mp4"
+    write_storage_file(tmp_path, storage_key, b"fake-video")
 
     content = create_content(created_by=editor_user)
 
     MediaAssetService.update_for_content(
         content=content,
-        video_path="outputs/content/video.mp4",
+        video_path=storage_key,
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = viewer_client.get(
             reverse(
                 "content-generated-media-download",
@@ -133,10 +149,14 @@ def test_download_returns_404_when_file_does_not_exist(
 
     MediaAssetService.update_for_content(
         content=content,
-        video_path="outputs/content/missing-video.mp4",
+        video_path="contents/1/videos/missing-video.mp4",
     )
 
-    with override_settings(BASE_DIR=tmp_path):
+    with override_settings(
+        STORAGE_BACKEND="local",
+        LOCAL_STORAGE_ROOT=tmp_path,
+        MEDIA_WORKDIR=str(tmp_path / "workdir"),
+    ):
         response = editor_client.get(
             reverse(
                 "content-generated-media-download",

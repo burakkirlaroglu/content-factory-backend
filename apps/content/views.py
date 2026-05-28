@@ -38,6 +38,8 @@ from apps.content.tasks import (
 )
 from apps.media.services.file_output_guard import FileOutputGuard, GeneratedFileEmptyError, GeneratedFileMissingError
 from apps.media.services.media_asset_service import MediaAssetService
+from apps.media.services.media_temp_path_service import MediaTempPathService
+from apps.media.storage.service import GeneratedMediaStorageService
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.publishing.services.publication_service import YouTubePublicationService
 from apps.scripts.services.dialogue_service import DialogueService
@@ -350,8 +352,9 @@ class ContentGeneratedMediaDownloadAPIView(APIView):
     - subtitle
     - video
 
-    Storage is still local filesystem/domain path based at this stage.
-    Object storage / presigned URL support will be added later.
+    Generated media values are treated as storage keys.
+    The backend checks permission, downloads the object to a temporary local file,
+    and streams it as a response.
     """
 
     permission_classes = [CanDownloadGeneratedMedia]
@@ -369,6 +372,12 @@ class ContentGeneratedMediaDownloadAPIView(APIView):
         "video": "video/mp4",
     }
 
+    FILENAME_MAP = {
+        "audio": "audio.mp3",
+        "subtitle": "subtitle.ass",
+        "video": "video.mp4",
+    }
+
     def get(self, request, content_id, asset_type):
         if asset_type not in self.ASSET_FIELD_MAP:
             raise ValidationError(
@@ -384,9 +393,9 @@ class ContentGeneratedMediaDownloadAPIView(APIView):
 
         media_payload = MediaAssetService.get_payload_for_content(content)
         asset_field = self.ASSET_FIELD_MAP[asset_type]
-        asset_path = media_payload.get(asset_field)
+        asset_key = media_payload.get(asset_field)
 
-        if not asset_path:
+        if not asset_key:
             raise NotFound(
                 {
                     "detail": f"{asset_type} file is not available.",
@@ -394,26 +403,35 @@ class ContentGeneratedMediaDownloadAPIView(APIView):
                 }
             )
 
-        try:
-            file_path = FileOutputGuard.assert_exists_and_not_empty(
-                asset_path,
-                label=f"Generated {asset_type}",
-            )
-        except (GeneratedFileMissingError, GeneratedFileEmptyError) as exc:
+        if not GeneratedMediaStorageService.exists(key=asset_key):
             raise NotFound(
                 {
-                    "detail": str(exc),
+                    "detail": f"{asset_type} object does not exist in storage.",
                     "asset_type": asset_type,
-                    "path": asset_path,
+                    "key": asset_key,
                 }
-            ) from exc
+            )
 
-        filename = Path(file_path).name
+        destination_path = (
+            MediaTempPathService.get_content_workdir(content.id)
+            / "downloads"
+            / self.FILENAME_MAP[asset_type]
+        )
+
+        downloaded_path = GeneratedMediaStorageService.download_file(
+            key=asset_key,
+            destination_path=destination_path,
+        )
+
+        FileOutputGuard.assert_exists_and_not_empty(
+            downloaded_path,
+            label=f"Downloaded {asset_type}",
+        )
 
         return FileResponse(
-            open(file_path, "rb"),
+            open(downloaded_path, "rb"),
             as_attachment=True,
-            filename=filename,
+            filename=self.FILENAME_MAP[asset_type],
             content_type=self.CONTENT_TYPE_MAP.get(
                 asset_type,
                 "application/octet-stream",
