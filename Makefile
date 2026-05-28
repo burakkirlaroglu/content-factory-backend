@@ -3,6 +3,7 @@ COMPOSE_LOCAL = docker compose \
 	-f docker/compose/postgres.yml \
 	-f docker/compose/redis.yml \
 	-f docker/compose/minio.yml \
+	-f docker/compose/minio-init.yml \
 	-f docker/compose/django.yml \
 	-f docker/compose/workers.yml \
 	-f docker/compose/local.yml
