@@ -1,5 +1,4 @@
-# apps/shorts/services/short_video_service.py
-# veya mevcut ShortVideoService dosyan
+# apps/short/services/short_video_service.py
 
 import subprocess
 from pathlib import Path
@@ -7,6 +6,8 @@ from pathlib import Path
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont
 
+from apps.media.services.media_asset_path_service import MediaAssetPathService
+from apps.media.services.media_temp_path_service import MediaTempPathService
 from apps.settings.registry import AppSettingKeys
 from apps.settings.services import AppSettingService
 
@@ -37,9 +38,13 @@ class ShortVideoService:
         output_dir.mkdir(parents=True, exist_ok=True)
         frames_dir.mkdir(parents=True, exist_ok=True)
 
-        audio_path = output_dir / "background_music.wav"
-        video_path = output_dir / "short.mp4"
+        audio_path = MediaTempPathService.short_audio_path(short.id)
+        video_path = MediaTempPathService.short_video_path(short.id)
         concat_path = output_dir / "concat.txt"
+
+        for path in [audio_path, video_path, concat_path]:
+            if path.exists() and path.is_file():
+                path.unlink()
 
         duration_seconds = cls._resolve_duration_seconds(short)
 
@@ -111,7 +116,10 @@ class ShortVideoService:
             AppSettingKeys.SHORTS_BACKGROUND_MUSIC_PATH
         )
 
-        music_path = Path(raw_path)
+        if raw_path:
+            music_path = Path(str(raw_path))
+        else:
+            music_path = MediaAssetPathService.get_background_music_path()
 
         if not music_path.is_absolute():
             music_path = Path(settings.BASE_DIR) / music_path
@@ -120,6 +128,9 @@ class ShortVideoService:
 
         if not music_path.exists():
             raise FileNotFoundError(f"Background music file not found: {music_path}")
+
+        if not music_path.is_file():
+            raise FileNotFoundError(f"Background music path is not a file: {music_path}")
 
         return music_path
 
@@ -138,23 +149,7 @@ class ShortVideoService:
 
     @classmethod
     def _get_output_dir(cls, short) -> Path:
-        media_root = Path(
-            getattr(
-                settings,
-                "MEDIA_ROOT",
-                Path(settings.BASE_DIR) / "media",
-            )
-        )
-
-        if not media_root.is_absolute():
-            media_root = Path(settings.BASE_DIR) / media_root
-
-        return (
-            media_root
-            / "shorts"
-            / f"content_{short.content_id}"
-            / f"short_{short.id}"
-        ).resolve()
+        return MediaTempPathService.get_short_workdir(short.id) / "render"
 
     @classmethod
     def _generate_background_music_audio(
@@ -401,9 +396,18 @@ class ShortVideoService:
         for y in range(cls.HEIGHT):
             ratio = y / cls.HEIGHT
 
-            r = int(cls.BACKGROUND_TOP[0] * (1 - ratio) + cls.BACKGROUND_BOTTOM[0] * ratio)
-            g = int(cls.BACKGROUND_TOP[1] * (1 - ratio) + cls.BACKGROUND_BOTTOM[1] * ratio)
-            b = int(cls.BACKGROUND_TOP[2] * (1 - ratio) + cls.BACKGROUND_BOTTOM[2] * ratio)
+            r = int(
+                cls.BACKGROUND_TOP[0] * (1 - ratio)
+                + cls.BACKGROUND_BOTTOM[0] * ratio
+            )
+            g = int(
+                cls.BACKGROUND_TOP[1] * (1 - ratio)
+                + cls.BACKGROUND_BOTTOM[1] * ratio
+            )
+            b = int(
+                cls.BACKGROUND_TOP[2] * (1 - ratio)
+                + cls.BACKGROUND_BOTTOM[2] * ratio
+            )
 
             draw.line([(0, y), (cls.WIDTH, y)], fill=(r, g, b))
 
@@ -502,6 +506,8 @@ class ShortVideoService:
 
         if not audio_path.exists():
             raise FileNotFoundError(f"background music audio not found: {audio_path}")
+
+        video_path.parent.mkdir(parents=True, exist_ok=True)
 
         command = [
             "ffmpeg",

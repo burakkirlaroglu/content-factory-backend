@@ -4,6 +4,9 @@ import logging
 
 from apps.content.models import Content
 from apps.media.services.file_output_guard import FileOutputGuard
+from apps.media.services.media_temp_path_service import MediaTempPathService
+from apps.media.storage.key_builder import GeneratedMediaStorageKeyBuilder
+from apps.media.storage.service import GeneratedMediaStorageService
 from apps.pipelines.models import ContentPipelineEvent
 from apps.short.models import ContentShort
 from apps.short.services.short_generator_service import MockShortGeneratorService
@@ -56,8 +59,45 @@ def generate_mock_short(self, short_id: int):
         short_id,
     )
 
+    temp_audio_path = None
+    temp_video_path = None
+
     try:
         short = ContentShort.objects.select_related("content").get(id=short_id)
+
+        existing_audio_key = short.audio_path
+        existing_video_key = short.video_path
+
+        if (
+            existing_audio_key
+            and existing_video_key
+            and GeneratedMediaStorageService.exists(key=existing_audio_key)
+            and GeneratedMediaStorageService.exists(key=existing_video_key)
+        ):
+            create_short_event(
+                short=short,
+                status="short_skipped",
+                message=f"Short media already exists in storage. short_id={short.id}",
+                metadata={
+                    "audio_key": existing_audio_key,
+                    "video_key": existing_video_key,
+                    "task_id": task_id,
+                },
+            )
+
+            logger.info(
+                (
+                    "Task skipped task=%s task_id=%s short_id=%s "
+                    "reason=short_media_exists audio_key=%s video_key=%s"
+                ),
+                task_name,
+                task_id,
+                short.id,
+                existing_audio_key,
+                existing_video_key,
+            )
+
+            return short.id
 
         short.status = ContentShort.Status.RENDERING
         short.error_message = None
@@ -74,20 +114,44 @@ def generate_mock_short(self, short_id: int):
 
         result = ShortVideoService.render(short)
 
-        audio_path = result["audio_path"]
-        video_path = result["video_path"]
+        temp_audio_path = result["audio_path"]
+        temp_video_path = result["video_path"]
 
         FileOutputGuard.assert_exists_and_not_empty(
-            audio_path,
-            label="Generated short audio",
+            temp_audio_path,
+            label="Generated temporary short audio",
         )
         FileOutputGuard.assert_exists_and_not_empty(
-            video_path,
-            label="Generated short video",
+            temp_video_path,
+            label="Generated temporary short video",
         )
 
-        short.audio_path = audio_path
-        short.video_path = video_path
+        audio_key = GeneratedMediaStorageKeyBuilder.short_audio(short.id)
+        video_key = GeneratedMediaStorageKeyBuilder.short_video(short.id)
+
+        GeneratedMediaStorageService.upload_file(
+            local_path=temp_audio_path,
+            key=audio_key,
+            content_type="audio/mpeg",
+        )
+        GeneratedMediaStorageService.upload_file(
+            local_path=temp_video_path,
+            key=video_key,
+            content_type="video/mp4",
+        )
+
+        if not GeneratedMediaStorageService.exists(key=audio_key):
+            raise ValueError(
+                f"Uploaded short audio object does not exist in storage. key={audio_key}"
+            )
+
+        if not GeneratedMediaStorageService.exists(key=video_key):
+            raise ValueError(
+                f"Uploaded short video object does not exist in storage. key={video_key}"
+            )
+
+        short.audio_path = audio_key
+        short.video_path = video_key
         short.status = ContentShort.Status.DONE
         short.error_message = None
         short.save(
@@ -103,16 +167,19 @@ def generate_mock_short(self, short_id: int):
         create_short_event(
             short=short,
             status="short_done",
-            message=f"Mock short rendered successfully. short_id={short.id}",
+            message=f"Mock short rendered and stored successfully. short_id={short.id}",
             metadata={
-                "audio_path": short.audio_path,
-                "video_path": short.video_path,
+                "audio_key": short.audio_path,
+                "video_key": short.video_path,
                 "task_id": task_id,
             },
         )
 
         logger.info(
-            "Task completed task=%s task_id=%s short_id=%s content_id=%s audio_path=%s video_path=%s",
+            (
+                "Task completed task=%s task_id=%s short_id=%s content_id=%s "
+                "audio_key=%s video_key=%s"
+            ),
             task_name,
             task_id,
             short.id,
@@ -153,6 +220,11 @@ def generate_mock_short(self, short_id: int):
             short_id,
         )
         raise
+
+    finally:
+        for path in [temp_audio_path, temp_video_path]:
+            if path:
+                MediaTempPathService.remove_file_if_exists(path)
 
 
 def create_mock_short_for_content(
