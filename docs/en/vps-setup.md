@@ -1,15 +1,27 @@
-Docker kurulumu için official Docker apt repository yaklaşımını baz alıyoruz; Docker dokümanı Ubuntu’da ilk kurulum için Docker apt repository kurulmasını öneriyor. ([Docker Documentation][1]) UFW tarafında da kritik kural: firewall enable etmeden önce SSH/OpenSSH izin verilmezse VPS’e erişimi kilitleme riski var. ([DigitalOcean][2])
-
----
-
-# `docs/en/vps-setup.md`
-
-````markdown
 # Content Factory VPS Setup Guide
 
-This document describes the initial VPS setup process for deploying Content Factory on a single Ubuntu server.
+This document describes the initial server setup process for running Content Factory on a single Ubuntu VPS.
 
-The goal is a secure, practical, solo-developer-friendly VPS setup.
+The goal is to create a secure, practical, solo-developer-friendly VPS setup.
+
+This document focuses on server preparation:
+
+```text
+SSH
+firewall
+Docker Engine
+deploy user
+project directory
+repository clone
+.env.prod preparation
+initial production-like stack verification
+```
+
+For application deployment, rollback, smoke testing, and maintenance, see:
+
+```text
+docs/en/deployment-runbook.md
+```
 
 ## Target Architecture
 
@@ -21,12 +33,24 @@ Docker Engine
 Docker Compose
 Nginx container
 Django/Gunicorn web container
-Celery workers
+Celery worker containers
 PostgreSQL container
 Redis container
-````
+MinIO container
+MinIO bucket bootstrap container
+```
 
-This setup intentionally avoids Kubernetes and managed cloud complexity at the first stage.
+Kubernetes or unnecessary cloud complexity is intentionally avoided at this stage.
+
+Initial target:
+
+```text
+single VPS
+single repository
+Docker Compose
+private MinIO bucket
+backend permission-controlled download endpoints
+```
 
 ## Recommended VPS Size
 
@@ -38,7 +62,7 @@ Minimum usable:
 80 GB SSD
 ```
 
-Recommended comfortable start:
+More comfortable starting point:
 
 ```text
 4 vCPU
@@ -48,14 +72,15 @@ Recommended comfortable start:
 
 Why:
 
-* FFmpeg rendering can consume CPU heavily.
-* Celery workers run in parallel.
-* PostgreSQL, Redis, Django, Nginx and multiple workers share the same machine.
-* Generated media files can grow quickly.
+- FFmpeg rendering consumes CPU.
+- Celery workers run in parallel.
+- PostgreSQL, Redis, Django, Nginx, MinIO, and workers run on the same machine.
+- Generated media files grow on VPS disk through MinIO.
+- Even with low initial traffic, render jobs are resource-intensive.
 
-## Initial Server Login
+## First Server Login
 
-Connect as root or the provider-created user:
+Connect as root or the user provided by the VPS provider:
 
 ```bash
 ssh root@YOUR_SERVER_IP
@@ -99,13 +124,13 @@ su - deploy
 
 ## SSH Key Setup
 
-On your local machine, copy your SSH key:
+Copy your local SSH key to the VPS:
 
 ```bash
 ssh-copy-id deploy@YOUR_SERVER_IP
 ```
 
-Then test:
+Test login:
 
 ```bash
 ssh deploy@YOUR_SERVER_IP
@@ -115,7 +140,7 @@ Do not disable password login until SSH key login is confirmed.
 
 ## SSH Hardening
 
-Edit SSH config:
+Open SSH config:
 
 ```bash
 sudo nano /etc/ssh/sshd_config
@@ -135,17 +160,19 @@ Restart SSH:
 sudo systemctl restart ssh
 ```
 
-Keep your current SSH session open and test from a new terminal:
+Do not close your current SSH session.
+
+Test from a new terminal:
 
 ```bash
 ssh deploy@YOUR_SERVER_IP
 ```
 
-If the new login works, continue.
+Continue only if the new login works.
 
 ## Firewall Setup
 
-Before enabling UFW, allow SSH:
+Allow SSH before enabling UFW:
 
 ```bash
 sudo ufw allow OpenSSH
@@ -178,13 +205,37 @@ Expected open ports:
 443/tcp
 ```
 
-## Install Docker Engine
+MinIO ports must not be publicly exposed.
 
-Use Docker Engine, not Docker Desktop, on the VPS.
+The following ports must not be reachable from the internet:
 
-Set up Docker's apt repository and install Docker packages following the official Docker Engine Ubuntu installation flow.
+```text
+9000
+9001
+5432
+6379
+8000
+```
 
-Typical package list:
+Use SSH tunnel when MinIO console access is required:
+
+```bash
+ssh -L 9001:localhost:9001 deploy@YOUR_SERVER_IP
+```
+
+Then open locally:
+
+```text
+http://localhost:9001
+```
+
+## Docker Engine Installation
+
+Use Docker Engine on VPS, not Docker Desktop.
+
+Install Docker Engine using Docker's official apt repository flow.
+
+Install starting packages:
 
 ```bash
 sudo apt update
@@ -235,13 +286,13 @@ docker --version
 docker compose version
 ```
 
-Allow deploy user to run Docker:
+Add deploy user to Docker group:
 
 ```bash
 sudo usermod -aG docker deploy
 ```
 
-Log out and log back in:
+Log out and back in:
 
 ```bash
 exit
@@ -261,30 +312,52 @@ sudo mkdir -p /opt/content-factory
 sudo chown -R deploy:deploy /opt/content-factory
 ```
 
-Clone repository:
+Clone the repository:
 
 ```bash
 cd /opt/content-factory
 git clone <repo-url> .
 ```
 
-## Create Production Environment File
+## Create Production Env File
 
 ```bash
 cp .env.prod.example .env.prod
 nano .env.prod
 ```
 
-Required values:
+Required core values:
 
 ```text
+DJANGO_SETTINGS_MODULE=config.settings.prod
 SECRET_KEY
+DEBUG=false
+
 ALLOWED_HOSTS
 CSRF_TRUSTED_ORIGINS
 CORS_ALLOWED_ORIGINS
+```
+
+Database:
+
+```text
 POSTGRES_DB
 POSTGRES_USER
 POSTGRES_PASSWORD
+POSTGRES_HOST=db
+POSTGRES_PORT=5432
+```
+
+Redis / Celery:
+
+```text
+CELERY_BROKER_URL=redis://redis:6379/0
+CELERY_RESULT_BACKEND=redis://redis:6379/0
+```
+
+External API:
+
+```text
 OPENAI_API_KEY
 ELEVENLABS_API_KEY
 ELEVEN_VOICE_EMMA
@@ -293,22 +366,86 @@ YOUTUBE_CLIENT_SECRET_FILE
 YOUTUBE_TOKEN_FILE
 ```
 
-Before SSL is configured, these may temporarily be false:
+Storage / MinIO:
+
+```text
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=http://minio:9000
+S3_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY
+S3_BUCKET_NAME=content-factory
+S3_REGION_NAME=us-east-1
+S3_USE_SSL=false
+```
+
+Media paths:
+
+```text
+MEDIA_WORKDIR=/tmp/content-factory
+MEDIA_ASSETS_ROOT=/app/assets/media
+MEDIA_BACKGROUND_VIDEO_PATH=/app/assets/media/backgrounds/default-background.mp4
+MEDIA_INTRO_VIDEO_PATH=/app/assets/media/backgrounds/intro-silent.mp4
+MEDIA_INTRO_MUSIC_PATH=/app/assets/media/music/intro.mp3
+MEDIA_OUTRO_MUSIC_PATH=/app/assets/media/music/outro.mp3
+MEDIA_BACKGROUND_MUSIC_PATH=/app/assets/media/music/background.mp3
+```
+
+Before SSL is configured, these values may temporarily be false/0 for initial HTTP smoke tests:
 
 ```env
 SECURE_SSL_REDIRECT=false
 SESSION_COOKIE_SECURE=false
 CSRF_COOKIE_SECURE=false
+SECURE_HSTS_SECONDS=0
 ```
 
-After HTTPS is ready, set them to true.
+After HTTPS is ready, update them:
+
+```env
+SECURE_SSL_REDIRECT=true
+SESSION_COOKIE_SECURE=true
+CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS=false
+SECURE_HSTS_PRELOAD=false
+```
+
+Do not enable HSTS preload during the first deployment.
+
+## Production Secret Safety
+
+The following files must not be committed with real values:
+
+```text
+.env
+.env.prod
+config/youtube/client_secret.json
+config/youtube/token.json
+credentials.json
+token.json
+```
+
+Restrict `.env.prod` permissions:
+
+```bash
+chmod 600 .env.prod
+```
 
 ## Create Backup Directories
 
 ```bash
 sudo mkdir -p /var/backups/content-factory/postgres
+sudo mkdir -p /var/backups/content-factory/minio
 sudo mkdir -p /var/backups/content-factory/files
 sudo chown -R deploy:deploy /var/backups/content-factory
+```
+
+Note:
+
+```text
+MEDIA_WORKDIR is not a backup target.
+outputs/ is not a backup target.
+Generated media is stored in MinIO.
 ```
 
 ## YouTube OAuth Files
@@ -319,7 +456,7 @@ Create YouTube config directory if needed:
 mkdir -p /opt/content-factory/config/youtube
 ```
 
-Production paths should match `.env.prod`:
+Production paths must match `.env.prod`:
 
 ```env
 YOUTUBE_CLIENT_SECRET_FILE=/app/config/youtube/client_secret.json
@@ -333,52 +470,127 @@ config/youtube/client_secret.json
 config/youtube/token.json
 ```
 
-## First Deploy
+## Docker Volume Check
+
+If PostgreSQL volume is external, create it before first deploy:
+
+```bash
+docker volume create content_factory_postgres_data
+```
+
+MinIO volume is created by Compose. Check:
+
+```bash
+docker volume ls | grep content
+docker volume ls | grep minio
+```
+
+## First Production-Like Deploy
 
 From project directory:
 
 ```bash
 cd /opt/content-factory
-make prod-up
+make prod-config
+make prod-up-d
 ```
 
 Check containers:
 
 ```bash
+make prod-ps
+```
+
+or:
+
+```bash
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 ```
 
-Run Django check:
+Expected services:
+
+```text
+web
+nginx
+db
+redis
+minio
+minio-init
+celery-default
+celery-llm
+celery-audio
+celery-video
+```
+
+## Smoke Tests
 
 ```bash
+make prod-health
+make prod-nginx-test
 make prod-check
+make prod-storage-smoke
 ```
 
-Run smoke tests:
+Expected:
 
-```bash
-curl -i http://localhost/nginx-health
-curl -i http://localhost/api/health/
-curl -i http://localhost/admin/
+```text
+/nginx-health -> 200
+/api/health/ -> 200
+nginx -t -> successful
+storage_smoke_test -> passed
 ```
+
+During local HTTP or initial HTTP smoke tests, Django `check --deploy` may show some HTTPS warnings.
+
+These can be intentionally accepted before HTTPS is configured:
+
+```text
+SECURE_SSL_REDIRECT=false
+SESSION_COOKIE_SECURE=false
+CSRF_COOKIE_SECURE=false
+SECURE_HSTS_SECONDS=0
+```
+
+After real HTTPS, update these settings.
 
 ## Create Superuser
+
+```bash
+make prod-createsuperuser
+```
+
+Alternative:
 
 ```bash
 make prod-shell
 ```
 
-Then in Django shell or use management command:
+Then use Django shell/management commands.
 
-```bash
-docker compose <compose-files> --env-file .env.prod exec web python manage.py createsuperuser
+## Test Users
+
+Editor/viewer users may be created for first smoke tests.
+
+Recommended roles:
+
+```text
+admin
+editor
+viewer
 ```
 
-If the project Makefile later includes a helper, prefer that.
+Check:
+
+```text
+admin can download all media
+editor can download own content media
+viewer cannot generate
+non-owner download returns 403
+```
 
 ## Domain and DNS
 
-Create DNS A record:
+Create DNS A records:
 
 ```text
 example.com -> YOUR_SERVER_IP
@@ -393,7 +605,7 @@ CSRF_TRUSTED_ORIGINS=https://example.com,https://www.example.com
 CORS_ALLOWED_ORIGINS=https://example.com,https://www.example.com
 ```
 
-Update Nginx `server_name` when moving from smoke test to real domain:
+Nginx `server_name` should be updated with the real domain:
 
 ```nginx
 server_name example.com www.example.com;
@@ -401,7 +613,7 @@ server_name example.com www.example.com;
 
 ## SSL / HTTPS
 
-Use Certbot or another SSL strategy.
+Certbot or another SSL strategy can be used.
 
 After HTTPS works, update `.env.prod`:
 
@@ -409,33 +621,52 @@ After HTTPS works, update `.env.prod`:
 SECURE_SSL_REDIRECT=true
 SESSION_COOKIE_SECURE=true
 CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS=false
+SECURE_HSTS_PRELOAD=false
 ```
 
 Restart:
 
 ```bash
 make prod-down
-make prod-up
+make prod-up-d
 ```
 
-## Cron Backup
-
-Edit crontab:
+Re-check:
 
 ```bash
-crontab -e
+make prod-health
+make prod-check
 ```
 
-Daily backup at midnight:
+## MinIO Console Access
 
-```cron
-0 0 * * * PROJECT_DIR=/opt/content-factory ENV_FILE=.env.prod POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres FILES_BACKUP_DIR=/var/backups/content-factory/files RETENTION_DAYS=14 /opt/content-factory/deploy/scripts/backup_all.sh >> /var/log/content-factory-backup.log 2>&1
-```
+MinIO console must not be public.
 
-Check logs:
+SSH tunnel:
 
 ```bash
-tail -f /var/log/content-factory-backup.log
+ssh -L 9001:localhost:9001 deploy@YOUR_SERVER_IP
+```
+
+Local browser:
+
+```text
+http://localhost:9001
+```
+
+Credentials:
+
+```text
+S3_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY
+```
+
+Bucket:
+
+```text
+content-factory
 ```
 
 ## Basic Maintenance Commands
@@ -450,30 +681,25 @@ git pull
 Restart production stack:
 
 ```bash
-make prod-up
+make prod-up-d
 ```
 
-View logs:
+Follow logs:
 
 ```bash
 make prod-logs
 ```
 
-Check health:
+Health check:
 
 ```bash
-curl -i http://localhost/api/health/
+make prod-health
 ```
 
-Run backup manually:
+Storage smoke:
 
 ```bash
-PROJECT_DIR=/opt/content-factory \
-ENV_FILE=.env.prod \
-POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres \
-FILES_BACKUP_DIR=/var/backups/content-factory/files \
-RETENTION_DAYS=14 \
-./deploy/scripts/backup_all.sh
+make prod-storage-smoke
 ```
 
 ## Final VPS Checklist
@@ -487,19 +713,22 @@ RETENTION_DAYS=14 \
 [ ] SSH allowed
 [ ] HTTP allowed
 [ ] HTTPS allowed
+[ ] 9000/9001 not public
 [ ] Docker installed
 [ ] docker compose works
-[ ] deploy user can run docker
+[ ] deploy user can run Docker
 [ ] repository cloned under /opt/content-factory
 [ ] .env.prod created
+[ ] .env.prod chmod 600
+[ ] PostgreSQL external volume created
 [ ] backup directories created
 [ ] prod stack starts
 [ ] /nginx-health returns 200
 [ ] /api/health/ returns 200
-[ ] admin opens
+[ ] storage_smoke_test passes
+[ ] admin created
 [ ] login works
-[ ] cron backup configured
+[ ] generated media download works
+[ ] short media download works
+[ ] cron backup configured or planned as first post-deploy task
 ```
-
-````
-

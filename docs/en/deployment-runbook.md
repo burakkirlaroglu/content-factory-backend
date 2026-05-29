@@ -1,39 +1,51 @@
-# `docs/en/deployment-runbook.md`
-
-````markdown
 # Content Factory Deployment Runbook
 
-This document describes the manual deployment flow for Content Factory.
+This document describes the manual deployment and operation flow for Content Factory.
 
-The current deployment target is a single Ubuntu VPS using Docker Compose.
+Current target environment:
 
-## Deployment Philosophy
+```text
+single Ubuntu VPS using Docker Compose
+```
+
+For server preparation, see:
+
+```text
+docs/en/vps-setup.md
+```
+
+## Deployment Approach
 
 Content Factory is deployed as a production-like but cost-conscious Docker Compose stack.
 
-The current approach intentionally avoids Kubernetes and managed cloud complexity.
+Kubernetes or unnecessary cloud complexity is intentionally avoided at this stage.
 
-Primary goals:
+Main goals:
 
-- Safe solo-developer deployment
-- Clear rollback path
-- Explicit backups before risky changes
+- Safe deployment for a solo developer
+- Clear rollback flow
+- Explicit backup step before risky changes
 - Docker Compose based runtime
 - Separate web and worker processes
+- MinIO/S3-compatible storage for generated media
 - Production-grade habits without overengineering
 
 ## Runtime Services
 
-The production Compose stack includes:
+Production Compose stack contains:
 
-- `nginx`
-- `web`
-- `celery-default`
-- `celery-llm`
-- `celery-audio`
-- `celery-video`
-- `db`
-- `redis`
+```text
+nginx
+web
+celery-default
+celery-llm
+celery-audio
+celery-video
+db
+redis
+minio
+minio-init
+```
 
 Worker queue mapping:
 
@@ -42,7 +54,41 @@ default -> orchestration and lightweight tasks
 llm     -> LLM/script/metadata generation
 audio   -> TTS/audio generation
 video   -> subtitle/video rendering
-````
+```
+
+Storage:
+
+```text
+minio      -> S3-compatible object storage
+minio-init -> bucket bootstrap
+```
+
+## Compose Profile
+
+Production-like runtime uses the following Compose chain:
+
+```text
+base.yml
+postgres.yml
+redis.yml
+minio.yml
+minio-init.yml
+django.yml
+workers.yml
+nginx.yml
+prod.yml
+```
+
+Makefile helpers:
+
+```bash
+make prod-config
+make prod-up-d
+make prod-down
+make prod-ps
+make prod-logs
+make prod-smoke
+```
 
 ## Required Files
 
@@ -53,9 +99,10 @@ Production requires:
 docker/compose/*.yml
 deploy/nginx/default.conf
 deploy/scripts/*.sh
+assets/media/*
 ```
 
-Never commit real production secrets.
+Real production secrets must never be committed.
 
 Required secret/config values:
 
@@ -76,47 +123,91 @@ ELEVEN_VOICE_DAVID
 
 YOUTUBE_CLIENT_SECRET_FILE
 YOUTUBE_TOKEN_FILE
+
+S3_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY
+S3_BUCKET_NAME
 ```
 
-## First-Time VPS Setup
+## First VPS Setup
 
-### 1. Create deploy directory
+If the VPS is not prepared yet, start with:
+
+```text
+docs/en/vps-setup.md
+```
+
+Summary:
 
 ```bash
 sudo mkdir -p /opt/content-factory
-sudo chown -R $USER:$USER /opt/content-factory
-```
+sudo chown -R deploy:deploy /opt/content-factory
 
-### 2. Clone repository
-
-```bash
 cd /opt/content-factory
 git clone <repo-url> .
-```
-
-### 3. Create production env file
-
-```bash
 cp .env.prod.example .env.prod
 nano .env.prod
 ```
 
-For the first HTTP smoke test before SSL, these can temporarily stay false:
+If PostgreSQL uses an external volume:
+
+```bash
+docker volume create content_factory_postgres_data
+```
+
+Backup directories:
+
+```bash
+sudo mkdir -p /var/backups/content-factory/postgres
+sudo mkdir -p /var/backups/content-factory/minio
+sudo mkdir -p /var/backups/content-factory/files
+sudo chown -R deploy:deploy /var/backups/content-factory
+```
+
+## Production Env
+
+Core `.env.prod` values:
+
+```text
+DJANGO_SETTINGS_MODULE=config.settings.prod
+DEBUG=false
+SECRET_KEY
+ALLOWED_HOSTS
+CSRF_TRUSTED_ORIGINS
+CORS_ALLOWED_ORIGINS
+```
+
+For MinIO running inside the VPS Compose stack:
+
+```text
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=http://minio:9000
+S3_PUBLIC_ENDPOINT_URL=http://localhost:9000
+S3_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY
+S3_BUCKET_NAME=content-factory
+S3_REGION_NAME=us-east-1
+S3_USE_SSL=false
+```
+
+During HTTP smoke testing:
 
 ```env
 SECURE_SSL_REDIRECT=false
 SESSION_COOKIE_SECURE=false
 CSRF_COOKIE_SECURE=false
+SECURE_HSTS_SECONDS=0
 ```
 
-After HTTPS is configured, set them to true.
+After HTTPS:
 
-### 4. Create backup directories
-
-```bash
-sudo mkdir -p /var/backups/content-factory/postgres
-sudo mkdir -p /var/backups/content-factory/files
-sudo chown -R $USER:$USER /var/backups/content-factory
+```env
+SECURE_SSL_REDIRECT=true
+SESSION_COOKIE_SECURE=true
+CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS=false
+SECURE_HSTS_PRELOAD=false
 ```
 
 ## Deploy
@@ -128,51 +219,85 @@ cd /opt/content-factory
 git pull
 ```
 
-### 2. Build and start services
+### 2. Validate Compose config
 
 ```bash
-make prod-up
+make prod-config
 ```
 
-### 3. Check service status
+Verify:
+
+```text
+web -> config.settings.prod
+celery-* -> config.settings.prod
+minio service exists
+minio-init service exists
+nginx service exists
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=http://minio:9000
+```
+
+### 3. Build and start services
 
 ```bash
-docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+make prod-up-d
+```
+
+### 4. Check service status
+
+```bash
+make prod-ps
 ```
 
 Expected:
 
 ```text
-nginx -> healthy
-web   -> healthy
-db    -> healthy
-redis -> healthy
+nginx
+web
+db
+redis
+minio
+celery-default
+celery-llm
+celery-audio
+celery-video
 ```
 
-### 4. Run Django check
+### 5. Migrations and static files
 
-```bash
-make prod-check
+The current MVP production command runs the following during web startup:
+
+```text
+python manage.py migrate
+python manage.py collectstatic --noinput
+gunicorn config.wsgi:application
 ```
 
-### 5. Run migrations
+Therefore, normal deployment does not require separate migration/static commands.
 
-Migrations are not executed automatically on web container startup.
-Run migrations explicitly during deployment.
+If manual execution is needed:
 
 ```bash
 make prod-migrate
-```
-
-### 6. Collect static files
-
-If collectstatic is not already handled by the web startup command:
-
-```bash
 make prod-collectstatic
 ```
 
 ## Smoke Tests
+
+Single command:
+
+```bash
+make prod-smoke
+```
+
+Separate commands:
+
+```bash
+make prod-health
+make prod-nginx-test
+make prod-check
+make prod-storage-smoke
+```
 
 ### Nginx health
 
@@ -196,96 +321,280 @@ Expected:
 
 ```json
 {
-  "status": "ok",
-  "app": "content-factory",
-  "checks": {
-    "database": "ok",
-    "redis": "ok"
-  }
+  "status": "ok"
 }
 ```
 
-### Admin
+### Nginx config
 
 ```bash
-curl -i http://localhost/admin/
+make prod-nginx-test
 ```
 
 Expected:
 
 ```text
-200, 302, or admin login HTML
+nginx: configuration file /etc/nginx/nginx.conf test is successful
 ```
 
-### Login
+### Django deploy check
 
 ```bash
-curl -i \
-  -X POST http://localhost/api/auth/login/ \
-  -H "Content-Type: application/json" \
-  -d '{
-    "username": "admin_user",
-    "password": "testpass123"
-  }'
+make prod-check
+```
+
+Some HTTPS warnings may appear during HTTP smoke testing.
+
+Before HTTPS, these can be intentionally accepted:
+
+```text
+SECURE_SSL_REDIRECT=false
+SESSION_COOKIE_SECURE=false
+CSRF_COOKIE_SECURE=false
+SECURE_HSTS_SECONDS=0
+```
+
+After real HTTPS, enable these settings.
+
+### Storage smoke test
+
+```bash
+make prod-storage-smoke
 ```
 
 Expected:
 
-```json
-{
-  "access": "...",
-  "refresh": "...",
-  "user": {
-    "id": 1,
-    "username": "admin_user",
-    "email": "...",
-    "role": "admin",
-    "is_generation_enabled": true
-  }
-}
+```text
+Storage smoke test passed.
 ```
 
-### Current user
+This validates:
+
+```text
+upload
+exists
+get_url
+presigned URL generation
+download
+downloaded content validation
+```
+
+## Admin and Test Users
+
+Create superuser:
 
 ```bash
-export ACCESS_TOKEN="<access-token>"
-
-curl -i \
-  http://localhost/api/auth/me/ \
-  -H "Authorization: Bearer $ACCESS_TOKEN"
+make prod-createsuperuser
 ```
 
-### Content list
+Editor/viewer test users may also be created.
+
+Roles to test:
+
+```text
+admin
+editor
+viewer
+```
+
+Rules:
+
+```text
+admin -> can download all generated media
+editor -> can download own content media
+viewer -> cannot generate
+non-owner -> cannot download another user's media
+```
+
+## API Smoke Test
+
+Role-based API smoke script can be used:
 
 ```bash
-curl -i \
-  http://localhost/api/contents/ \
-  -H "Authorization: Bearer $ACCESS_TOKEN"
+API_BASE_URL=http://localhost \
+AUTH_LOGIN_PATH=/api/auth/login/ \
+ADMIN_USERNAME=admin \
+ADMIN_PASSWORD='AdminPass123!' \
+EDITOR_USERNAME=editor \
+EDITOR_PASSWORD='EditorPass123!' \
+VIEWER_USERNAME=viewer \
+VIEWER_PASSWORD='ViewerPass123!' \
+CONTENT_ID=1 \
+SHORT_ID=1 \
+python scripts/api_smoke_test.py
 ```
 
-## Backup Before Deploy
+Expected:
 
-Before risky deploys, run:
+```text
+login works
+health endpoints pass
+content endpoints pass
+download endpoints return role-appropriate 200/403/404
+summary failed=0
+```
+
+## Generated Media Flow
+
+Generated media is no longer public under `/outputs`.
+
+Permanent generated media is stored in MinIO/S3-compatible storage.
+
+Temporary files:
+
+```text
+MEDIA_WORKDIR=/tmp/content-factory
+```
+
+Storage key examples:
+
+```text
+contents/{content_id}/audio/audio.mp3
+contents/{content_id}/subtitles/subtitle.ass
+contents/{content_id}/videos/video.mp4
+
+shorts/{short_id}/audio/audio.mp3
+shorts/{short_id}/videos/video.mp4
+```
+
+Download endpoints:
+
+```text
+GET /api/contents/{content_id}/download/audio/
+GET /api/contents/{content_id}/download/subtitle/
+GET /api/contents/{content_id}/download/video/
+
+GET /api/shorts/{short_id}/download/audio/
+GET /api/shorts/{short_id}/download/video/
+```
+
+Frontend must not treat `audio_path`, `subtitle_path`, or `video_path` as public URLs.
+
+These values should be treated as storage keys.
+
+## MinIO Operation
+
+MinIO must not be public.
+
+Recommended port binding:
+
+```text
+127.0.0.1:9000:9000
+127.0.0.1:9001:9001
+```
+
+Console access:
 
 ```bash
-PROJECT_DIR=/opt/content-factory \
-ENV_FILE=.env.prod \
-POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres \
-FILES_BACKUP_DIR=/var/backups/content-factory/files \
-RETENTION_DAYS=14 \
-./deploy/scripts/backup_all.sh
+ssh -L 9001:localhost:9001 deploy@YOUR_SERVER_IP
 ```
 
-Backup files should appear under:
+Then open locally:
+
+```text
+http://localhost:9001
+```
+
+Bucket:
+
+```text
+content-factory
+```
+
+The bucket must remain private.
+
+Frontend must not directly use MinIO URLs.
+
+## Pre-Deploy Backup
+
+Before risky deploys, take a backup.
+
+Minimum backup targets:
+
+```text
+PostgreSQL database
+MinIO data
+secure manual copy of .env.prod
+assets/media if server-specific overrides are used
+```
+
+Backup directories:
 
 ```text
 /var/backups/content-factory/postgres
+/var/backups/content-factory/minio
 /var/backups/content-factory/files
 ```
 
-## Restore PostgreSQL
+`MEDIA_WORKDIR` is not a backup target.
+
+`outputs/` is not a backup target.
+
+## PostgreSQL Backup
+
+Example manual backup:
+
+```bash
+cd /opt/content-factory
+
+docker compose \
+  --env-file .env.prod \
+  -f docker/compose/base.yml \
+  -f docker/compose/postgres.yml \
+  -f docker/compose/redis.yml \
+  -f docker/compose/minio.yml \
+  -f docker/compose/minio-init.yml \
+  -f docker/compose/django.yml \
+  -f docker/compose/workers.yml \
+  -f docker/compose/nginx.yml \
+  -f docker/compose/prod.yml \
+  exec -T db pg_dump \
+  -U "$POSTGRES_USER" \
+  -d "$POSTGRES_DB" \
+  -Fc | gzip > /var/backups/content-factory/postgres/content_factory_$(date +%F_%H%M).dump.gz
+```
+
+If backup scripts exist, prefer them.
+
+## MinIO Backup
+
+Initial MVP options:
+
+```text
+Docker volume backup
+mc mirror
+provider-level snapshot
+```
+
+Since MinIO runs on the same VPS disk, VPS disk loss can remove both the app and generated media.
+
+For serious production, managed object storage is recommended.
+
+For the first stage, MinIO is acceptable, but backup must not be forgotten.
+
+## Cron Backup
+
+Open crontab:
+
+```bash
+crontab -e
+```
+
+Example daily backup at 00:00:
+
+```cron
+0 0 * * * PROJECT_DIR=/opt/content-factory ENV_FILE=.env.prod POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres FILES_BACKUP_DIR=/var/backups/content-factory/files RETENTION_DAYS=14 /opt/content-factory/deploy/scripts/backup_all.sh >> /var/log/content-factory-backup.log 2>&1
+```
+
+Backup scripts must match the current storage architecture.
+
+Generated media backup should target MinIO, not `outputs/`.
+
+## PostgreSQL Restore
 
 Use only when needed.
+
+Example:
 
 ```bash
 PROJECT_DIR=/opt/content-factory \
@@ -293,35 +602,13 @@ ENV_FILE=.env.prod \
 ./deploy/scripts/restore_postgres.sh /var/backups/content-factory/postgres/<backup-file>.dump.gz
 ```
 
-The script asks for confirmation:
+Restore can be destructive.
 
-```text
-RESTORE
-```
-
-## Cron Backup
-
-Edit crontab:
-
-```bash
-crontab -e
-```
-
-Daily backup at midnight:
-
-```cron
-0 0 * * * PROJECT_DIR=/opt/content-factory ENV_FILE=.env.prod POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres FILES_BACKUP_DIR=/var/backups/content-factory/files RETENTION_DAYS=14 /opt/content-factory/deploy/scripts/backup_all.sh >> /var/log/content-factory-backup.log 2>&1
-```
-
-Check logs:
-
-```bash
-tail -f /var/log/content-factory-backup.log
-```
+Take another backup before restoring.
 
 ## Rollback
 
-### 1. Identify previous working commit
+### 1. Find previous working commit
 
 ```bash
 git log --oneline -10
@@ -336,25 +623,20 @@ git checkout <commit-hash>
 ### 3. Restart stack
 
 ```bash
-make prod-up
+make prod-up-d
 ```
 
 ### 4. Run smoke tests
 
 ```bash
-curl -i http://localhost/api/health/
-curl -i http://localhost/admin/
+make prod-smoke
 ```
 
 ### 5. Database rollback warning
 
-If the failed deploy applied destructive migrations, code rollback alone may not be enough.
+If a failed deployment ran destructive migrations, code rollback may not be enough.
 
-Use PostgreSQL restore only if needed:
-
-```bash
-./deploy/scripts/restore_postgres.sh <backup-file>.dump.gz
-```
+Use PostgreSQL restore only if necessary.
 
 ## Production HTTPS Checklist
 
@@ -364,6 +646,9 @@ After domain and SSL are configured:
 SECURE_SSL_REDIRECT=true
 SESSION_COOKIE_SECURE=true
 CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS=false
+SECURE_HSTS_PRELOAD=false
 ```
 
 Update:
@@ -374,70 +659,90 @@ CSRF_TRUSTED_ORIGINS=https://example.com,https://www.example.com
 CORS_ALLOWED_ORIGINS=https://example.com,https://www.example.com
 ```
 
-Then recreate:
+Restart:
 
 ```bash
 make prod-down
-make prod-up
+make prod-up-d
+```
+
+Verify:
+
+```bash
+make prod-health
+make prod-check
 ```
 
 ## Operational Notes
 
 ### Nginx health
 
-Nginx container healthcheck should validate Nginx config/process, not Django upstream.
+Nginx container healthcheck verifies Nginx process/config state.
 
-Recommended:
+Endpoint:
 
-```yaml
-healthcheck:
-  test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 || exit 1"]
+```text
+/nginx-health
 ```
 
 ### Web health
 
-Web healthcheck should use:
+Web healthcheck uses:
 
 ```text
 /api/health/
 ```
 
-This validates:
+This endpoint verifies:
 
-* Django is running
-* Database is reachable
-* Redis is reachable
+- Django is running
+- Database is reachable
+- Redis is reachable
 
-### Outputs and generated files
+### Generated media
 
-Generated media files are stored in:
+Correct flow:
 
 ```text
-outputs/
-media/
+FFmpeg/TTS/subtitle temp file -> MEDIA_WORKDIR
+upload -> GeneratedMediaStorageService
+permanent object -> MinIO
+download -> backend permission endpoint
 ```
 
-The pipeline validates generated files with `FileOutputGuard`.
+Wrong flow:
 
-A DB path alone is not considered enough. The file must physically exist and be non-empty.
+```text
+public /outputs serving
+frontend direct file path usage
+direct MinIO public bucket access
+```
 
 ## Manual Post-Deploy Checklist
 
-Run after each deploy:
+After every deploy, check:
 
 ```text
-[ ] docker ps shows healthy containers
+[ ] make prod-ps shows healthy containers
 [ ] /nginx-health returns 200
 [ ] /api/health/ returns 200
+[ ] make prod-nginx-test passes
+[ ] make prod-storage-smoke passes
 [ ] admin page opens
 [ ] login works
 [ ] /api/auth/me/ works
 [ ] content list works
+[ ] manual content can be created
+[ ] pipeline generates audio/subtitle/video
+[ ] generated media download works
+[ ] short generation works
+[ ] short media download works
 [ ] Celery workers are running
 [ ] Redis is reachable
 [ ] PostgreSQL is reachable
+[ ] MinIO is reachable
 [ ] Static files load
-[ ] No critical errors in logs
+[ ] logs have no critical error
 ```
 
 Logs:
@@ -446,10 +751,30 @@ Logs:
 make prod-logs
 ```
 
-Or specific service:
+Specific services:
 
 ```bash
-docker compose <compose-files> --env-file .env.prod logs -f web
-docker compose <compose-files> --env-file .env.prod logs -f celery-video
-docker compose <compose-files> --env-file .env.prod logs -f nginx
+make prod-logs-web
+make prod-logs-nginx
+make prod-logs-minio
+make prod-logs-default
+make prod-logs-llm
+make prod-logs-audio
+make prod-logs-video
+```
+
+## Can Wait Until After First Deploy
+
+The following items are important but can wait until after the first working deployment:
+
+```text
+Sentry
+Telegram/Slack alerts
+Grafana/Loki
+presigned URL downloads
+managed object storage migration
+advanced permission matrix
+storage cleanup/audit jobs
+background asset management UI
+better frontend preview players
 ```

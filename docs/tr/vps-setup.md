@@ -1,11 +1,27 @@
-# `docs/tr/vps-setup.md`
-
-```markdown
 # Content Factory VPS Kurulum Rehberi
 
 Bu doküman Content Factory projesini tek bir Ubuntu VPS üzerinde çalıştırmak için ilk server setup sürecini açıklar.
 
 Amaç güvenli, pratik ve solo developer dostu bir VPS kurulumu yapmaktır.
+
+Bu doküman server hazırlığına odaklanır:
+
+```text
+SSH
+firewall
+Docker Engine
+deploy user
+proje dizini
+repository clone
+.env.prod hazırlığı
+ilk prod-like stack kontrolü
+```
+
+Uygulama deploy, rollback, smoke test ve bakım akışı için ayrıca bak:
+
+```text
+docs/tr/deployment-runbook.md
+```
 
 ## Hedef Mimari
 
@@ -17,12 +33,24 @@ Docker Engine
 Docker Compose
 Nginx container
 Django/Gunicorn web container
-Celery workerlar
+Celery worker containerları
 PostgreSQL container
 Redis container
-````
+MinIO container
+MinIO bucket bootstrap container
+```
 
 Bu aşamada Kubernetes veya managed cloud karmaşıklığı bilinçli olarak tercih edilmez.
+
+İlk hedef:
+
+```text
+tek VPS
+tek repo
+Docker Compose
+private MinIO bucket
+backend permission kontrollü download endpointleri
+```
 
 ## Önerilen VPS Boyutu
 
@@ -44,10 +72,11 @@ Daha rahat başlangıç:
 
 Neden:
 
-* FFmpeg render CPU tüketir.
-* Celery workerlar paralel çalışır.
-* PostgreSQL, Redis, Django, Nginx ve workerlar aynı makinede çalışır.
-* Generated media dosyaları hızlı büyüyebilir.
+- FFmpeg render CPU tüketir.
+- Celery workerlar paralel çalışır.
+- PostgreSQL, Redis, Django, Nginx, MinIO ve workerlar aynı makinede çalışır.
+- Generated media dosyaları MinIO içinde VPS diskinde büyür.
+- İlk aşamada kullanıcı/trafik az olsa da render işlemleri kaynak tüketir.
 
 ## İlk Server Girişi
 
@@ -131,7 +160,9 @@ SSH servisini restart et:
 sudo systemctl restart ssh
 ```
 
-Mevcut SSH oturumunu kapatma. Yeni terminalden test et:
+Mevcut SSH oturumunu kapatma.
+
+Yeni terminalden test et:
 
 ```bash
 ssh deploy@YOUR_SERVER_IP
@@ -172,6 +203,30 @@ Beklenen açık portlar:
 22/tcp veya OpenSSH
 80/tcp
 443/tcp
+```
+
+MinIO portları public açılmamalıdır.
+
+Aşağıdaki portlar internetten erişilebilir olmamalıdır:
+
+```text
+9000
+9001
+5432
+6379
+8000
+```
+
+MinIO console erişimi gerektiğinde SSH tunnel kullanılmalıdır:
+
+```bash
+ssh -L 9001:localhost:9001 deploy@YOUR_SERVER_IP
+```
+
+Sonra local browser’dan aç:
+
+```text
+http://localhost:9001
 ```
 
 ## Docker Engine Kurulumu
@@ -271,16 +326,38 @@ cp .env.prod.example .env.prod
 nano .env.prod
 ```
 
-Gerekli değerler:
+Gerekli temel değerler:
 
 ```text
+DJANGO_SETTINGS_MODULE=config.settings.prod
 SECRET_KEY
+DEBUG=false
+
 ALLOWED_HOSTS
 CSRF_TRUSTED_ORIGINS
 CORS_ALLOWED_ORIGINS
+```
+
+Database:
+
+```text
 POSTGRES_DB
 POSTGRES_USER
 POSTGRES_PASSWORD
+POSTGRES_HOST=db
+POSTGRES_PORT=5432
+```
+
+Redis / Celery:
+
+```text
+CELERY_BROKER_URL=redis://redis:6379/0
+CELERY_RESULT_BACKEND=redis://redis:6379/0
+```
+
+External API:
+
+```text
 OPENAI_API_KEY
 ELEVENLABS_API_KEY
 ELEVEN_VOICE_EMMA
@@ -289,22 +366,86 @@ YOUTUBE_CLIENT_SECRET_FILE
 YOUTUBE_TOKEN_FILE
 ```
 
-SSL kurulmadan önce şu değerler geçici olarak false olabilir:
+Storage / MinIO:
+
+```text
+STORAGE_BACKEND=s3
+S3_ENDPOINT_URL=http://minio:9000
+S3_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY
+S3_BUCKET_NAME=content-factory
+S3_REGION_NAME=us-east-1
+S3_USE_SSL=false
+```
+
+Media paths:
+
+```text
+MEDIA_WORKDIR=/tmp/content-factory
+MEDIA_ASSETS_ROOT=/app/assets/media
+MEDIA_BACKGROUND_VIDEO_PATH=/app/assets/media/backgrounds/default-background.mp4
+MEDIA_INTRO_VIDEO_PATH=/app/assets/media/backgrounds/intro-silent.mp4
+MEDIA_INTRO_MUSIC_PATH=/app/assets/media/music/intro.mp3
+MEDIA_OUTRO_MUSIC_PATH=/app/assets/media/music/outro.mp3
+MEDIA_BACKGROUND_MUSIC_PATH=/app/assets/media/music/background.mp3
+```
+
+SSL kurulmadan önce ilk HTTP smoke test için şu değerler geçici olarak false/0 olabilir:
 
 ```env
 SECURE_SSL_REDIRECT=false
 SESSION_COOKIE_SECURE=false
 CSRF_COOKIE_SECURE=false
+SECURE_HSTS_SECONDS=0
 ```
 
-HTTPS hazır olduktan sonra true yapılmalıdır.
+HTTPS hazır olduktan sonra değiştirilecek değerler:
+
+```env
+SECURE_SSL_REDIRECT=true
+SESSION_COOKIE_SECURE=true
+CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS=false
+SECURE_HSTS_PRELOAD=false
+```
+
+İlk deploy’da HSTS preload açılmamalıdır.
+
+## Production Secret Güvenliği
+
+Aşağıdaki dosyalar gerçek değerlerle commitlenmemelidir:
+
+```text
+.env
+.env.prod
+config/youtube/client_secret.json
+config/youtube/token.json
+credentials.json
+token.json
+```
+
+`.env.prod` dosyasının izinlerini sıkılaştır:
+
+```bash
+chmod 600 .env.prod
+```
 
 ## Backup Dizinlerini Oluştur
 
 ```bash
 sudo mkdir -p /var/backups/content-factory/postgres
+sudo mkdir -p /var/backups/content-factory/minio
 sudo mkdir -p /var/backups/content-factory/files
 sudo chown -R deploy:deploy /var/backups/content-factory
+```
+
+Not:
+
+```text
+MEDIA_WORKDIR backup hedefi değildir.
+outputs/ backup hedefi değildir.
+Generated media MinIO içinde tutulur.
 ```
 
 ## YouTube OAuth Dosyaları
@@ -329,48 +470,123 @@ config/youtube/client_secret.json
 config/youtube/token.json
 ```
 
-## İlk Deploy
+## Docker Volume Kontrolü
+
+Projede PostgreSQL volume external ise ilk deploy öncesi oluştur:
+
+```bash
+docker volume create content_factory_postgres_data
+```
+
+MinIO volume compose tarafından oluşturulur. Kontrol:
+
+```bash
+docker volume ls | grep content
+docker volume ls | grep minio
+```
+
+## İlk Production-Like Deploy
 
 Proje dizininden:
 
 ```bash
 cd /opt/content-factory
-make prod-up
+make prod-config
+make prod-up-d
 ```
 
 Container durumunu kontrol et:
 
 ```bash
+make prod-ps
+```
+
+veya:
+
+```bash
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 ```
 
-Django check çalıştır:
+Beklenen servisler:
+
+```text
+web
+nginx
+db
+redis
+minio
+minio-init
+celery-default
+celery-llm
+celery-audio
+celery-video
+```
+
+## Smoke Testleri
 
 ```bash
+make prod-health
+make prod-nginx-test
 make prod-check
+make prod-storage-smoke
 ```
 
-Smoke testleri çalıştır:
+Beklenen:
 
-```bash
-curl -i http://localhost/nginx-health
-curl -i http://localhost/api/health/
-curl -i http://localhost/admin/
+```text
+/nginx-health -> 200
+/api/health/ -> 200
+nginx -t -> successful
+storage_smoke_test -> passed
 ```
+
+Local HTTP veya ilk HTTP smoke test sırasında Django `check --deploy` bazı HTTPS uyarıları verebilir.
+
+Bunlar HTTPS kurulmadan önce bilinçli olarak kabul edilebilir:
+
+```text
+SECURE_SSL_REDIRECT=false
+SESSION_COOKIE_SECURE=false
+CSRF_COOKIE_SECURE=false
+SECURE_HSTS_SECONDS=0
+```
+
+Gerçek HTTPS sonrası bu ayarlar güncellenmelidir.
 
 ## Superuser Oluştur
+
+```bash
+make prod-createsuperuser
+```
+
+Alternatif:
 
 ```bash
 make prod-shell
 ```
 
-Django shell veya management command ile:
+Sonra Django shell/management komutları kullanılabilir.
 
-```bash
-docker compose <compose-files> --env-file .env.prod exec web python manage.py createsuperuser
+## Test Kullanıcıları
+
+İlk smoke test için admin dışında editor/viewer kullanıcıları oluşturulabilir.
+
+Önerilen roller:
+
+```text
+admin
+editor
+viewer
 ```
 
-İleride Makefile’a helper eklenirse onu tercih et.
+Kontrol edilecekler:
+
+```text
+admin tüm media dosyalarını indirebilmeli
+editor kendi content media dosyalarını indirebilmeli
+viewer generation yapamamalı
+non-owner download 403 dönmeli
+```
 
 ## Domain ve DNS
 
@@ -389,7 +605,7 @@ CSRF_TRUSTED_ORIGINS=https://example.com,https://www.example.com
 CORS_ALLOWED_ORIGINS=https://example.com,https://www.example.com
 ```
 
-Smoke testten gerçek domaine geçerken Nginx `server_name` güncelle:
+Nginx `server_name` gerçek domain ile güncellenmelidir:
 
 ```nginx
 server_name example.com www.example.com;
@@ -405,33 +621,52 @@ HTTPS çalıştıktan sonra `.env.prod` güncelle:
 SECURE_SSL_REDIRECT=true
 SESSION_COOKIE_SECURE=true
 CSRF_COOKIE_SECURE=true
+SECURE_HSTS_SECONDS=3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS=false
+SECURE_HSTS_PRELOAD=false
 ```
 
 Yeniden başlat:
 
 ```bash
 make prod-down
-make prod-up
+make prod-up-d
 ```
 
-## Cron Backup
-
-Crontab’i aç:
+Tekrar kontrol:
 
 ```bash
-crontab -e
+make prod-health
+make prod-check
 ```
 
-Her gece 00:00’da backup:
+## MinIO Console Erişimi
 
-```cron
-0 0 * * * PROJECT_DIR=/opt/content-factory ENV_FILE=.env.prod POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres FILES_BACKUP_DIR=/var/backups/content-factory/files RETENTION_DAYS=14 /opt/content-factory/deploy/scripts/backup_all.sh >> /var/log/content-factory-backup.log 2>&1
-```
+MinIO console public açılmamalıdır.
 
-Logları kontrol et:
+SSH tunnel:
 
 ```bash
-tail -f /var/log/content-factory-backup.log
+ssh -L 9001:localhost:9001 deploy@YOUR_SERVER_IP
+```
+
+Local browser:
+
+```text
+http://localhost:9001
+```
+
+Credentials:
+
+```text
+S3_ACCESS_KEY_ID
+S3_SECRET_ACCESS_KEY
+```
+
+Bucket:
+
+```text
+content-factory
 ```
 
 ## Temel Bakım Komutları
@@ -446,7 +681,7 @@ git pull
 Production stack’i yeniden başlat:
 
 ```bash
-make prod-up
+make prod-up-d
 ```
 
 Logları izle:
@@ -458,18 +693,13 @@ make prod-logs
 Health kontrol:
 
 ```bash
-curl -i http://localhost/api/health/
+make prod-health
 ```
 
-Manuel backup:
+Storage smoke:
 
 ```bash
-PROJECT_DIR=/opt/content-factory \
-ENV_FILE=.env.prod \
-POSTGRES_BACKUP_DIR=/var/backups/content-factory/postgres \
-FILES_BACKUP_DIR=/var/backups/content-factory/files \
-RETENTION_DAYS=14 \
-./deploy/scripts/backup_all.sh
+make prod-storage-smoke
 ```
 
 ## Final VPS Checklist
@@ -483,23 +713,22 @@ RETENTION_DAYS=14 \
 [ ] SSH izni var
 [ ] HTTP izni var
 [ ] HTTPS izni var
+[ ] 9000/9001 public açık değil
 [ ] Docker kuruldu
 [ ] docker compose çalışıyor
 [ ] deploy user docker çalıştırabiliyor
 [ ] repository /opt/content-factory altında klonlandı
 [ ] .env.prod oluşturuldu
+[ ] .env.prod chmod 600
+[ ] PostgreSQL external volume oluşturuldu
 [ ] backup dizinleri oluşturuldu
 [ ] prod stack başlıyor
 [ ] /nginx-health 200 dönüyor
 [ ] /api/health/ 200 dönüyor
-[ ] admin açılıyor
+[ ] storage_smoke_test geçiyor
+[ ] admin oluşturuldu
 [ ] login çalışıyor
-[ ] cron backup ayarlandı
+[ ] generated media download çalışıyor
+[ ] short media download çalışıyor
+[ ] cron backup ayarlandı veya deploy sonrası ilk iş olarak planlandı
 ```
-
-````
-
-Bu dokümanlar deployment runbook’u tamamlar: biri **VPS’i hazırlama**, diğeri **uygulamayı deploy etme/işletme** tarafını anlatıyor.
-
-[1]: https://docs.docker.com/engine/install/ubuntu/?utm_source=chatgpt.com "Install Docker Engine on Ubuntu"
-[2]: https://www.digitalocean.com/community/tutorials/ufw-essentials-common-firewall-rules-and-commands?utm_source=chatgpt.com "UFW Essentials: Common Firewall Rules and Commands ..."
