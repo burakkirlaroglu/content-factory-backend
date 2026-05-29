@@ -124,6 +124,10 @@ prod-check:
 	$(COMPOSE_PROD) exec web python manage.py check --deploy
 
 .PHONY: prod-migrate
+prod-migrations:
+	$(COMPOSE_PROD) exec web python manage.py makemigrations
+
+.PHONY: prod-migrate
 prod-migrate:
 	$(COMPOSE_PROD) exec web python manage.py migrate
 
