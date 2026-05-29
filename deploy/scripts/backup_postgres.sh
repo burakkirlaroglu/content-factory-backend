@@ -9,6 +9,8 @@ TIMESTAMP="$(date +'%Y%m%d_%H%M%S')"
 COMPOSE_FILES="-f docker/compose/base.yml \
 -f docker/compose/postgres.yml \
 -f docker/compose/redis.yml \
+-f docker/compose/minio.yml \
+-f docker/compose/minio-init.yml \
 -f docker/compose/django.yml \
 -f docker/compose/workers.yml \
 -f docker/compose/nginx.yml \
@@ -26,6 +28,16 @@ fi
 set -a
 source "$ENV_FILE"
 set +a
+
+if [ -z "${POSTGRES_DB:-}" ]; then
+  echo "POSTGRES_DB is not set."
+  exit 1
+fi
+
+if [ -z "${POSTGRES_USER:-}" ]; then
+  echo "POSTGRES_USER is not set."
+  exit 1
+fi
 
 BACKUP_FILE="$BACKUP_DIR/postgres_${POSTGRES_DB}_${TIMESTAMP}.dump"
 
