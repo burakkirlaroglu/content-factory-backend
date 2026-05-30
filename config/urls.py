@@ -1,12 +1,10 @@
 # config/urls.py
 
-from django.contrib import admin
 from django.urls import include, path
 
 from apps.devtools.views import HealthCheckAPIView
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
     path("api/", include("apps.content.urls")),
     path("api/", include("apps.learning.urls")),
     path("api/", include("apps.short.urls")),

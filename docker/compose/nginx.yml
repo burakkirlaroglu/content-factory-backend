@@ -2,20 +2,47 @@ services:
   nginx:
     image: nginx:1.27.5-alpine
     restart: unless-stopped
+
     depends_on:
       web:
         condition: service_started
+
     ports:
       - "80:80"
       - "443:443"
+
     volumes:
+      # Nginx virtual host config
       - ../../deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+      # Nginx access/error loglarını host tarafında tutar.
+      # Host path: ./logs/nginx/access.log
+      # Host path: ./logs/nginx/error.log
+      - ./logs/nginx:/var/log/nginx
+
+      # Django collectstatic çıktısı.
+      # Nginx sadece okur, yazmaz.
       - staticfiles:/app/staticfiles:ro
+
+      # Media dosyaları.
+      # Eğer media public servis edilmeye devam edecekse Nginx buradan okur.
       - media_files:/app/media:ro
+
       - ${FRONTEND_DIST_PATH:-../../frontend/content-factory-frontend/dist}:/usr/share/nginx/html:ro
+
+      # Let's Encrypt sertifikaları.
+      # Nginx sadece sertifikaları okur.
       - /etc/letsencrypt:/etc/letsencrypt:ro
+
     networks:
       - public_net
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost/nginx-health >/dev/null 2>&1 || exit 1"]
       interval: 30s
