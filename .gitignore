@@ -55,6 +55,7 @@ outputs/**/*.srt
 /apps/media/storage/__pycache__/
 
 hosts.ini
+/deploy/ansible
 
 # Runtime / collected files
 staticfiles/
