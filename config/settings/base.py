@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "apps.devtools",
     "apps.settings",
     "apps.analytics",
+    "apps.notifications",
 ]
 
 

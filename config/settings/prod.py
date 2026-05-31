@@ -304,3 +304,11 @@ if SENTRY_DSN:
         attach_stacktrace=True,
         max_breadcrumbs=0,
     )
+
+
+
+TELEGRAM_NOTIFICATIONS_ENABLED = (
+    os.getenv("TELEGRAM_NOTIFICATIONS_ENABLED", "false").lower() == "true"
+)
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")

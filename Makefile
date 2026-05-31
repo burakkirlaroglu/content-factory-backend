@@ -223,3 +223,8 @@ prod-smoke:
 	$(COMPOSE_PROD) exec -T nginx nginx -t
 	$(COMPOSE_PROD) exec -T web python manage.py check --deploy
 	$(COMPOSE_PROD) exec -T web python manage.py storage_smoke_test
+
+
+.PHONY: prod-test-telegram
+prod-test-telegram:
+	$(COMPOSE_PROD) exec -T web python manage.py send_test_telegram_notification
