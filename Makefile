@@ -52,11 +52,11 @@ config:
 
 .PHONY: test
 test:
-	$(COMPOSE_LOCAL) exec web pytest -q
+	$(COMPOSE_LOCAL) exec -T web pytest -q
 
 .PHONY: check
 check:
-	$(COMPOSE_LOCAL) exec web python manage.py check
+	$(COMPOSE_LOCAL) exec -T web python manage.py check
 
 .PHONY: shell
 shell:
@@ -68,11 +68,11 @@ web-shell:
 
 .PHONY: local-storage-smoke
 local-storage-smoke:
-	$(COMPOSE_LOCAL) exec web python manage.py storage_smoke_test
+	$(COMPOSE_LOCAL) exec -T web python manage.py storage_smoke_test
 
 .PHONY: local-health
 local-health:
-	curl -i http://localhost:8000/api/health/
+	curl -fsS http://localhost:8000/api/health/
 
 
 # ---------------------------------------------------------------------
@@ -121,15 +121,15 @@ prod-shell:
 
 .PHONY: prod-check
 prod-check:
-	$(COMPOSE_PROD) exec web python manage.py check --deploy
+	$(COMPOSE_PROD) exec -T web python manage.py check --deploy
 
-.PHONY: prod-migrate
+.PHONY: prod-migrations
 prod-migrations:
-	$(COMPOSE_PROD) exec web python manage.py makemigrations
+	$(COMPOSE_PROD) exec -T web python manage.py makemigrations
 
 .PHONY: prod-migrate
 prod-migrate:
-	$(COMPOSE_PROD) exec web python manage.py migrate
+	$(COMPOSE_PROD) exec -T web python manage.py migrate
 
 .PHONY: prod-migrate-run
 prod-migrate-run:
@@ -137,7 +137,7 @@ prod-migrate-run:
 
 .PHONY: prod-collectstatic
 prod-collectstatic:
-	$(COMPOSE_PROD) exec web python manage.py collectstatic --noinput
+	$(COMPOSE_PROD) exec -T web python manage.py collectstatic --noinput
 
 .PHONY: prod-collectstatic-run
 prod-collectstatic-run:
@@ -149,16 +149,29 @@ prod-createsuperuser:
 
 .PHONY: prod-storage-smoke
 prod-storage-smoke:
-	$(COMPOSE_PROD) exec web python manage.py storage_smoke_test
+	$(COMPOSE_PROD) exec -T web python manage.py storage_smoke_test
 
 .PHONY: prod-nginx-test
 prod-nginx-test:
-	$(COMPOSE_PROD) exec nginx nginx -t
+	$(COMPOSE_PROD) exec -T nginx nginx -t
 
 .PHONY: prod-health
 prod-health:
-	curl -i http://localhost/nginx-health
-	curl -i http://localhost/api/health/
+	curl -fsS http://localhost/nginx-health
+	curl -fsS http://localhost/api/health/
+
+
+# ---------------------------------------------------------------------
+# Production database backup
+# ---------------------------------------------------------------------
+
+.PHONY: prod-backup-postgres
+prod-backup-postgres:
+	./deploy/scripts/backup_postgres.sh
+
+.PHONY: prod-list-postgres-backups
+prod-list-postgres-backups:
+	ls -lah backups/postgres | tail -n 10
 
 
 # ---------------------------------------------------------------------
@@ -201,8 +214,8 @@ prod-logs-minio:
 .PHONY: prod-smoke
 prod-smoke:
 	$(COMPOSE_PROD) ps
-	curl -i http://localhost/nginx-health
-	curl -i http://localhost/api/health/
-	$(COMPOSE_PROD) exec nginx nginx -t
-	$(COMPOSE_PROD) exec web python manage.py check --deploy
-	$(COMPOSE_PROD) exec web python manage.py storage_smoke_test
+	curl -fsS http://localhost/nginx-health
+	curl -fsS http://localhost/api/health/
+	$(COMPOSE_PROD) exec -T nginx nginx -t
+	$(COMPOSE_PROD) exec -T web python manage.py check --deploy
+	$(COMPOSE_PROD) exec -T web python manage.py storage_smoke_test

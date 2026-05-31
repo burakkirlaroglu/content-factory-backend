@@ -54,6 +54,8 @@ outputs/**/*.srt
 /apps/media/__pycache__/
 /apps/media/storage/__pycache__/
 
+hosts.ini
+
 # Runtime / collected files
 staticfiles/
 
