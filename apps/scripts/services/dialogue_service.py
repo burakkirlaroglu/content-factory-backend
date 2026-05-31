@@ -9,6 +9,7 @@ from django.db import transaction
 from apps.content.models import (
     Content,
 )
+from apps.notifications.services.content_pipeline_notification_service import ContentPipelineNotificationService
 from apps.pipelines.models import ContentPipelineEvent
 from apps.scripts.models import ContentSection, ContentEpisodePlan, ContentScript
 from apps.scripts.services.episode_template_service import EpisodeTemplateService
@@ -238,9 +239,9 @@ class DialogueService:
 
     @classmethod
     def _generate_and_store_plan(
-        cls,
-        llm: LLMService,
-        content: Content,
+            cls,
+            llm: LLMService,
+            content: Content,
     ) -> dict[str, Any]:
         try:
             plan_data = EpisodeTemplateService.build_plan(content)
@@ -295,9 +296,9 @@ class DialogueService:
 
     @classmethod
     def _create_sections_from_plan(
-        cls,
-        content: Content,
-        plan_data: dict[str, Any],
+            cls,
+            content: Content,
+            plan_data: dict[str, Any],
     ) -> list[ContentSection]:
         episode_plan = content.episode_plan
         raw_sections = plan_data.get("sections", [])
@@ -373,11 +374,11 @@ class DialogueService:
 
     @classmethod
     def _generate_all_sections(
-        cls,
-        llm: LLMService,
-        content: Content,
-        plan_data: dict[str, Any],
-        sections: list[ContentSection],
+            cls,
+            llm: LLMService,
+            content: Content,
+            plan_data: dict[str, Any],
+            sections: list[ContentSection],
     ) -> None:
         dialogue_so_far = []
 
@@ -409,12 +410,12 @@ class DialogueService:
 
     @classmethod
     def _generate_single_section(
-        cls,
-        llm: LLMService,
-        content: Content,
-        plan_data: dict[str, Any],
-        section: ContentSection,
-        previous_dialogue: list[dict[str, Any]],
+            cls,
+            llm: LLMService,
+            content: Content,
+            plan_data: dict[str, Any],
+            section: ContentSection,
+            previous_dialogue: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         section.status = "generating"
         section.generation_attempts += 1
@@ -578,12 +579,12 @@ class DialogueService:
 
     @classmethod
     def _get_section_review(
-        cls,
-        llm: LLMService,
-        content: Content,
-        section: ContentSection,
-        previous_dialogue: list[dict[str, Any]],
-        section_dialogue: list[dict[str, Any]],
+            cls,
+            llm: LLMService,
+            content: Content,
+            section: ContentSection,
+            previous_dialogue: list[dict[str, Any]],
+            section_dialogue: list[dict[str, Any]],
     ) -> dict[str, Any]:
         deterministic_review = cls._validate_section_dialogue(
             section=section,
@@ -611,10 +612,10 @@ class DialogueService:
 
     @classmethod
     def _validate_section_dialogue(
-        cls,
-        section: ContentSection,
-        section_dialogue: list[dict[str, Any]],
-        previous_dialogue: list[dict[str, Any]],
+            cls,
+            section: ContentSection,
+            section_dialogue: list[dict[str, Any]],
+            previous_dialogue: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
         problems = []
         rewrite_instructions = []
@@ -668,7 +669,7 @@ class DialogueService:
             )
 
         if cls._is_roleplay_section(section) and not cls._roleplay_has_valid_flow(
-            section_dialogue
+                section_dialogue
         ):
             problems.append("Role-play flow is broken or unclear.")
             rewrite_instructions.extend(
@@ -682,7 +683,7 @@ class DialogueService:
             )
 
         if cls._is_clarification_section(section) and cls._starts_new_roleplay(
-            section_dialogue
+                section_dialogue
         ):
             problems.append("Clarification section starts another full role-play.")
             rewrite_instructions.extend(
@@ -694,7 +695,7 @@ class DialogueService:
             )
 
         if cls._is_final_section(section) and not cls._has_clear_outro(
-            section_dialogue
+                section_dialogue
         ):
             problems.append("Final section does not clearly close the episode.")
             rewrite_instructions.extend(
@@ -726,12 +727,12 @@ class DialogueService:
 
     @classmethod
     def _review_section(
-        cls,
-        llm: LLMService,
-        content: Content,
-        section: ContentSection,
-        previous_dialogue: list[dict[str, Any]],
-        section_dialogue: list[dict[str, Any]],
+            cls,
+            llm: LLMService,
+            content: Content,
+            section: ContentSection,
+            previous_dialogue: list[dict[str, Any]],
+            section_dialogue: list[dict[str, Any]],
     ) -> dict[str, Any]:
         section.status = "reviewing"
         section.save(update_fields=["status", "updated_at"])
@@ -772,12 +773,12 @@ class DialogueService:
 
     @classmethod
     def _store_review(
-        cls,
-        content: Content,
-        section: ContentSection,
-        review: dict[str, Any],
-        status: str,
-        message: str,
+            cls,
+            content: Content,
+            section: ContentSection,
+            review: dict[str, Any],
+            status: str,
+            message: str,
     ) -> None:
         review = review or {}
         review_score = cls._safe_int(review.get("score"), 0)
@@ -812,13 +813,13 @@ class DialogueService:
 
     @classmethod
     def _rewrite_section(
-        cls,
-        llm: LLMService,
-        content: Content,
-        section: ContentSection,
-        previous_dialogue: list[dict[str, Any]],
-        current_section_dialogue: list[dict[str, Any]],
-        review: dict[str, Any],
+            cls,
+            llm: LLMService,
+            content: Content,
+            section: ContentSection,
+            previous_dialogue: list[dict[str, Any]],
+            current_section_dialogue: list[dict[str, Any]],
+            review: dict[str, Any],
     ) -> list[dict[str, Any]]:
         section.status = "rewriting"
         section.save(update_fields=["status", "updated_at"])
@@ -941,9 +942,9 @@ class DialogueService:
 
     @classmethod
     def _polish_and_store_final_dialogue(
-        cls,
-        llm: LLMService,
-        content: Content,
+            cls,
+            llm: LLMService,
+            content: Content,
     ) -> dict[str, Any]:
         content.status = "dialogue_polishing"
         content.save(update_fields=["status", "updated_at"])
@@ -992,7 +993,7 @@ class DialogueService:
                 )
 
                 learning_result["scene"] = (
-                    polished.get("scene") or cls._get_plan_scene(content)
+                        polished.get("scene") or cls._get_plan_scene(content)
                 )
                 learning_result["vocabulary"] = cls._normalize_learning_items(
                     polished.get("vocabulary", [])
@@ -1098,8 +1099,8 @@ class DialogueService:
 
     @classmethod
     def _validate_final_dialogue(
-        cls,
-        dialogue: list[dict[str, Any]],
+            cls,
+            dialogue: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
         problems = []
 
@@ -1194,9 +1195,9 @@ class DialogueService:
 
     @classmethod
     def _has_bad_speaker_run(
-        cls,
-        dialogue: list[dict[str, Any]],
-        max_run: int | None = None,
+            cls,
+            dialogue: list[dict[str, Any]],
+            max_run: int | None = None,
     ) -> bool:
         max_run = max_run or cls.MAX_SAME_SPEAKER_RUN
 
@@ -1240,9 +1241,9 @@ class DialogueService:
         name = (section.name or "").lower()
 
         return (
-            "clarif" in name
-            or "confusion" in name
-            or "checking" in name
+                "clarif" in name
+                or "confusion" in name
+                or "checking" in name
         )
 
     @classmethod
@@ -1329,10 +1330,10 @@ class DialogueService:
 
     @classmethod
     def _normalize_polished_result(
-        cls,
-        polished: Any,
-        fallback_dialogue: list[dict[str, Any]],
-        fallback_scene: str = "",
+            cls,
+            polished: Any,
+            fallback_dialogue: list[dict[str, Any]],
+            fallback_scene: str = "",
     ) -> dict[str, Any]:
         if not isinstance(polished, dict):
             polished = {}
@@ -1444,10 +1445,10 @@ class DialogueService:
 
     @classmethod
     def _cleanup_section_dialogue(
-        cls,
-        existing_dialogue: list[dict[str, Any]],
-        new_dialogue: list[dict[str, Any]],
-        section: ContentSection,
+            cls,
+            existing_dialogue: list[dict[str, Any]],
+            new_dialogue: list[dict[str, Any]],
+            section: ContentSection,
     ) -> list[dict[str, Any]]:
         is_final_section = section.index == cls.FINAL_SECTION_INDEX
 
@@ -1471,9 +1472,9 @@ class DialogueService:
 
     @classmethod
     def _remove_duplicate_turns(
-        cls,
-        existing_dialogue: list[dict[str, Any]],
-        new_dialogue: list[dict[str, Any]],
+            cls,
+            existing_dialogue: list[dict[str, Any]],
+            new_dialogue: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         existing_texts = {
             cls._normalize_text(item.get("text"))
@@ -1499,10 +1500,10 @@ class DialogueService:
 
     @classmethod
     def _remove_overused_phrases(
-        cls,
-        existing_dialogue: list[dict[str, Any]],
-        new_dialogue: list[dict[str, Any]],
-        is_final_section: bool = False,
+            cls,
+            existing_dialogue: list[dict[str, Any]],
+            new_dialogue: list[dict[str, Any]],
+            is_final_section: bool = False,
     ) -> list[dict[str, Any]]:
         phrase_counts = cls._count_limited_phrases(existing_dialogue)
         cleaned = []
@@ -1537,9 +1538,9 @@ class DialogueService:
 
     @classmethod
     def _remove_weak_filler_turns(
-        cls,
-        new_dialogue: list[dict[str, Any]],
-        is_final_section: bool = False,
+            cls,
+            new_dialogue: list[dict[str, Any]],
+            is_final_section: bool = False,
     ) -> list[dict[str, Any]]:
         if is_final_section:
             return new_dialogue
@@ -1561,8 +1562,8 @@ class DialogueService:
 
     @classmethod
     def _final_cleanup_dialogue(
-        cls,
-        dialogue: list[dict[str, Any]],
+            cls,
+            dialogue: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         cleaned = []
         seen_texts = set()
@@ -1599,8 +1600,8 @@ class DialogueService:
 
     @classmethod
     def _count_limited_phrases(
-        cls,
-        dialogue: list[dict[str, Any]],
+            cls,
+            dialogue: list[dict[str, Any]],
     ) -> dict[str, int]:
         counts = {}
 
@@ -1625,11 +1626,11 @@ class DialogueService:
 
     @staticmethod
     def _add_event(
-        content: Content,
-        status: str,
-        message: str | None = None,
-        section: ContentSection | None = None,
-        metadata: dict[str, Any] | None = None,
+            content: Content,
+            status: str,
+            message: str | None = None,
+            section: ContentSection | None = None,
+            metadata: dict[str, Any] | None = None,
     ) -> None:
         ContentPipelineEvent.objects.create(
             content=content,
@@ -1645,6 +1646,11 @@ class DialogueService:
         content.error_message = str(exc)
         content.save(update_fields=["status", "error_message", "updated_at"])
 
+        ContentPipelineNotificationService.notify_pipeline_failed(
+            content,
+            error_message=str(exc),
+        )
+
         cls._add_event(
             content=content,
             status="failed",
@@ -1653,11 +1659,11 @@ class DialogueService:
 
     @classmethod
     def _fail_section(
-        cls,
-        content: Content,
-        section: ContentSection,
-        message: str,
-        review: dict[str, Any] | None = None,
+            cls,
+            content: Content,
+            section: ContentSection,
+            message: str,
+            review: dict[str, Any] | None = None,
     ) -> None:
         review = review or section.review or {}
 
@@ -1715,7 +1721,7 @@ class DialogueService:
 
     @staticmethod
     def _estimate_dialogue_word_count(
-        dialogue: list[dict[str, Any]],
+            dialogue: list[dict[str, Any]],
     ) -> int:
         return PromptEngine.estimate_dialogue_word_count(dialogue)
 

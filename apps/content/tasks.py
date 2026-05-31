@@ -15,6 +15,7 @@ from apps.media.services.subtitle_service import SubtitleService
 from apps.media.services.video_service import VideoService
 from apps.media.storage.key_builder import GeneratedMediaStorageKeyBuilder
 from apps.media.storage.service import GeneratedMediaStorageService
+from apps.notifications.services.content_pipeline_notification_service import ContentPipelineNotificationService
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.pipelines.services.pipeline_state_service import PipelineStateService
 from apps.publishing.services.metadata_service import MetadataService
@@ -35,7 +36,6 @@ from config.celery_task_decorators import (
 
 logger = logging.getLogger(__name__)
 
-
 # ---------------------------------------------------------------------
 # Quality Gate Settings
 # ---------------------------------------------------------------------
@@ -51,10 +51,10 @@ MIN_REVIEW_SCORE_FOR_TTS = 7
 # ---------------------------------------------------------------------
 
 def add_pipeline_event(
-    content_id: int,
-    status: str,
-    message: str | None = None,
-    metadata: dict | None = None,
+        content_id: int,
+        status: str,
+        message: str | None = None,
+        metadata: dict | None = None,
 ):
     PipelineEventService.create(
         content_id=content_id,
@@ -90,10 +90,10 @@ def log_task_started(task_name: str, content_id: int, task_id: str | None):
 
 
 def log_task_completed(
-    task_name: str,
-    content_id: int,
-    task_id: str | None,
-    **metadata,
+        task_name: str,
+        content_id: int,
+        task_id: str | None,
+        **metadata,
 ):
     logger.info(
         "Task completed task=%s task_id=%s content_id=%s metadata=%s",
@@ -148,7 +148,7 @@ def get_script_quality_report(content: Content) -> dict:
         section
         for section in sections
         if section.status == "ready_with_warnings"
-        or section.review_passes is False
+           or section.review_passes is False
     ]
 
     failed_sections = [
@@ -275,11 +275,11 @@ def media_file_exists(path: str | None) -> bool:
 
 
 def add_missing_file_event(
-    *,
-    content_id: int,
-    status: str,
-    label: str,
-    path: str | None,
+        *,
+        content_id: int,
+        status: str,
+        label: str,
+        path: str | None,
 ):
     add_pipeline_event(
         content_id=content_id,
@@ -461,6 +461,11 @@ def validate_script_quality(self, content_id: int):
                 report=report,
             )
 
+            ContentPipelineNotificationService.notify_pipeline_failed(
+                content,
+                error_message=str(report["problems"]),
+            )
+
             logger.warning(
                 (
                     "Script quality failed task=%s task_id=%s content_id=%s "
@@ -618,7 +623,7 @@ def generate_audio(self, content_id: int):
         existing_audio_key = media_payload.get("audio_path")
 
         if existing_audio_key and GeneratedMediaStorageService.exists(
-            key=existing_audio_key,
+                key=existing_audio_key,
         ):
             add_pipeline_event(
                 content_id=content_id,
@@ -645,7 +650,7 @@ def generate_audio(self, content_id: int):
             return content_id
 
         if existing_audio_key and not GeneratedMediaStorageService.exists(
-            key=existing_audio_key,
+                key=existing_audio_key,
         ):
             add_pipeline_event(
                 content_id=content_id,
@@ -770,7 +775,7 @@ def generate_subtitle(self, content_id: int):
         existing_subtitle_key = media_payload.get("subtitle_path")
 
         if existing_subtitle_key and GeneratedMediaStorageService.exists(
-            key=existing_subtitle_key,
+                key=existing_subtitle_key,
         ):
             add_pipeline_event(
                 content_id=content_id,
@@ -800,7 +805,7 @@ def generate_subtitle(self, content_id: int):
             return content_id
 
         if existing_subtitle_key and not GeneratedMediaStorageService.exists(
-            key=existing_subtitle_key,
+                key=existing_subtitle_key,
         ):
             add_pipeline_event(
                 content_id=content_id,
@@ -926,7 +931,7 @@ def render_video(self, content_id: int):
         existing_video_key = media_payload.get("video_path")
 
         if existing_video_key and GeneratedMediaStorageService.exists(
-            key=existing_video_key,
+                key=existing_video_key,
         ):
             add_pipeline_event(
                 content_id=content_id,
@@ -953,7 +958,7 @@ def render_video(self, content_id: int):
             return content_id
 
         if existing_video_key and not GeneratedMediaStorageService.exists(
-            key=existing_video_key,
+                key=existing_video_key,
         ):
             add_pipeline_event(
                 content_id=content_id,
@@ -1060,6 +1065,8 @@ def render_video(self, content_id: int):
                 "task_id": task_id,
             },
         )
+
+        ContentPipelineNotificationService.notify_video_rendered(content)
 
         log_task_completed(
             task_name,
@@ -1259,6 +1266,11 @@ def upload_to_youtube(self, content_id: int):
                 "publication_status": publication.status,
                 "task_id": task_id,
             },
+        )
+
+        ContentPipelineNotificationService.notify_youtube_uploaded(
+            content,
+            youtube_url=publication.url,
         )
 
         log_task_completed(
