@@ -1,6 +1,10 @@
 # config/settings/prod.py
 
 import os
+import re
+import sentry_sdk
+from sentry_sdk.integrations.celery import CeleryIntegration
+from sentry_sdk.integrations.django import DjangoIntegration
 
 from .base import *
 
@@ -182,3 +186,121 @@ MEDIA_ROOT = os.getenv(
     "MEDIA_ROOT",
     str(BASE_DIR / "media"),
 )
+
+
+# ---------------------------------------------------------------------
+# Production sentry
+# ---------------------------------------------------------------------
+
+def _mask_sentry_text(value: str) -> str:
+    patterns = [
+        r"sk-[A-Za-z0-9_\-]+",
+        r"Bearer\s+[A-Za-z0-9_\-\.]+",
+        r"(?i)(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*[^,\s]+",
+    ]
+
+    masked = value
+
+    for pattern in patterns:
+        masked = re.sub(pattern, "[Filtered]", masked)
+
+    return masked
+
+
+def before_send_sentry_event(event, hint):
+    request = event.get("request")
+
+    if isinstance(request, dict):
+        request.pop("data", None)
+        request.pop("cookies", None)
+
+        headers = request.get("headers")
+
+        if isinstance(headers, dict):
+            for key in list(headers.keys()):
+                if key.lower() in {
+                    "authorization",
+                    "cookie",
+                    "x-csrftoken",
+                    "x-api-key",
+                    "proxy-authorization",
+                }:
+                    headers[key] = "[Filtered]"
+
+    event.pop("user", None)
+
+    breadcrumbs = event.get("breadcrumbs")
+
+    if isinstance(breadcrumbs, dict):
+        breadcrumbs.pop("values", None)
+
+    exception = event.get("exception")
+
+    if isinstance(exception, dict):
+        values = exception.get("values")
+
+        if isinstance(values, list):
+            for item in values:
+                if isinstance(item, dict) and isinstance(item.get("value"), str):
+                    item["value"] = _mask_sentry_text(item["value"])
+
+    if isinstance(event.get("message"), str):
+        event["message"] = _mask_sentry_text(event["message"])
+
+    for section_name in ("extra", "contexts"):
+        section = event.get(section_name)
+
+        if not isinstance(section, dict):
+            continue
+
+        for key in list(section.keys()):
+            lowered = key.lower()
+
+            if any(
+                sensitive in lowered
+                for sensitive in [
+                    "payload",
+                    "body",
+                    "request",
+                    "response",
+                    "dialogue",
+                    "conversation",
+                    "prompt",
+                    "token",
+                    "secret",
+                    "password",
+                    "api_key",
+                    "apikey",
+                    "authorization",
+                    "cookie",
+                    "env",
+                    "youtube",
+                    "openai",
+                    "elevenlabs",
+                    "manual_conversation",
+                    "manual_conversation_payload",
+                ]
+            ):
+                section[key] = "[Filtered]"
+
+    return event
+
+
+SENTRY_DSN = os.getenv("SENTRY_DSN", "")
+
+if SENTRY_DSN:
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[
+            DjangoIntegration(),
+            CeleryIntegration(),
+        ],
+        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        release=os.getenv("SENTRY_RELEASE", ""),
+        send_default_pii=False,
+        before_send=before_send_sentry_event,
+        traces_sample_rate=0.0,
+        profiles_sample_rate=0.0,
+        attach_stacktrace=True,
+        max_breadcrumbs=0,
+    )

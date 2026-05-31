@@ -160,6 +160,10 @@ prod-health:
 	curl -fsS http://localhost/nginx-health
 	curl -fsS http://localhost/api/health/
 
+.PHONY: prod-env-check
+prod-env-check:
+	@test -f .env.prod || (echo "ERROR: .env.prod file is missing." && exit 1)
+	@echo ".env.prod exists."
 
 # ---------------------------------------------------------------------
 # Production database backup
