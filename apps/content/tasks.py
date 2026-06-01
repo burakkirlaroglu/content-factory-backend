@@ -7,6 +7,7 @@ from django.db import transaction
 from apps.content.constants import ContentStatus, PipelineStep
 from apps.content.models import Content
 from apps.content.services.status_service import ContentStatusService
+from apps.media.exceptions import MediaError
 from apps.media.services.audio_service import AudioService
 from apps.media.services.file_output_guard import FileOutputGuard
 from apps.media.services.media_asset_service import MediaAssetService
@@ -292,6 +293,31 @@ def add_missing_file_event(
             "path": path,
         },
     )
+
+
+def get_public_error_message(exc: Exception) -> str:
+    if isinstance(exc, MediaError):
+        return exc.user_message
+
+    return str(exc)
+
+
+def get_error_event_metadata(exc: Exception, *, task_id: str | None = None) -> dict:
+    metadata = {
+        "task_id": task_id,
+    }
+
+    if isinstance(exc, MediaError):
+        metadata.update(exc.to_event_metadata())
+        return metadata
+
+    metadata.update(
+        {
+            "error_type": exc.__class__.__name__,
+            "technical_message": str(exc),
+        }
+    )
+    return metadata
 
 
 # ---------------------------------------------------------------------
@@ -1082,17 +1108,35 @@ def render_video(self, content_id: int):
     except Exception as exc:
         content = get_content(content_id)
 
+        public_error_message = get_public_error_message(exc)
+
         PipelineStateService.mark_failed(
             content=content,
             step=PipelineStep.RENDER_VIDEO,
-            error_message=str(exc),
+            error_message=public_error_message,
+        )
+
+        add_pipeline_event(
+            content_id=content_id,
+            status="video_render_failed",
+            message=public_error_message,
+            metadata=get_error_event_metadata(
+                exc,
+                task_id=task_id,
+            ),
+        )
+
+        ContentPipelineNotificationService.notify_pipeline_failed(
+            content,
+            error_message=public_error_message,
         )
 
         logger.exception(
-            "Task failed task=%s task_id=%s content_id=%s",
+            "Task failed task=%s task_id=%s content_id=%s public_error_message=%s",
             task_name,
             task_id,
             content_id,
+            public_error_message,
         )
         raise
 

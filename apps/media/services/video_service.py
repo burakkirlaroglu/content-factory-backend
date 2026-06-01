@@ -1,13 +1,26 @@
 # apps/media/services/video_service.py
 
+from __future__ import annotations
+
 import json
+import logging
 import subprocess
 from pathlib import Path
 
 from django.conf import settings
 
+from apps.media.exceptions import (
+    FFmpegExecutionError,
+    FFprobeExecutionError,
+    MediaInputFileInvalidError,
+    MediaInputFileMissingError,
+    MediaOutputWriteError,
+    MediaToolMissingError,
+)
 from apps.media.services.media_asset_path_service import MediaAssetPathService
 from apps.media.services.media_temp_path_service import MediaTempPathService
+
+logger = logging.getLogger(__name__)
 
 
 class VideoService:
@@ -42,6 +55,9 @@ class VideoService:
         final_audio_path = render_workdir / "final_audio.mp3"
         output_path = MediaTempPathService.content_video_path(content.id)
 
+        cls._ensure_output_directory_writable(final_audio_path.parent)
+        cls._ensure_output_directory_writable(output_path.parent)
+
         for path in [final_audio_path, output_path]:
             if path.exists():
                 path.unlink()
@@ -64,18 +80,11 @@ class VideoService:
         command = [
             "ffmpeg",
             "-y",
-
-            # background loop
             "-stream_loop", "-1",
             "-i", str(background_path),
-
-            # intro visual loop
             "-stream_loop", "-1",
             "-i", str(intro_video_path),
-
-            # final audio: intro music + speech + outro
             "-i", str(final_audio_path),
-
             "-filter_complex",
             (
                 f"[1:v]"
@@ -101,7 +110,6 @@ class VideoService:
                 f"ass={cls._escape_ass_path(subtitle_path)}"
                 f"[final_v]"
             ),
-
             "-map", "[final_v]",
             "-map", "2:a",
             "-c:v", "libx264",
@@ -111,27 +119,63 @@ class VideoService:
             str(output_path),
         ]
 
-        cls._run(command)
+        cls._run(command, step="render_video")
+
+        cls._ensure_file_exists(output_path, "Rendered video output")
 
         return str(output_path)
 
-    @staticmethod
-    def _ensure_file_exists(path: Path, label: str) -> None:
+    @classmethod
+    def _ensure_file_exists(cls, path: Path, label: str) -> None:
         if not path.exists():
-            raise FileNotFoundError(f"{label} not found: {path}")
+            raise MediaInputFileMissingError(
+                f"{label} not found.",
+                technical_message=f"{label} not found: {path}",
+                step="render_video",
+                metadata={
+                    "label": label,
+                    "path": str(path),
+                },
+            )
 
         if not path.is_file():
-            raise FileNotFoundError(f"{label} is not a file: {path}")
+            raise MediaInputFileInvalidError(
+                f"{label} is not a file.",
+                technical_message=f"{label} is not a file: {path}",
+                step="render_video",
+                metadata={
+                    "label": label,
+                    "path": str(path),
+                },
+            )
+
+    @staticmethod
+    def _ensure_output_directory_writable(directory: Path) -> None:
+        if not directory.exists():
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise MediaOutputWriteError(
+                    "Output directory could not be created.",
+                    technical_message=str(exc),
+                    step="render_video",
+                    metadata={
+                        "directory": str(directory),
+                    },
+                ) from exc
+
+        if not directory.is_dir():
+            raise MediaOutputWriteError(
+                "Output path parent is not a directory.",
+                technical_message=f"Output path parent is not a directory: {directory}",
+                step="render_video",
+                metadata={
+                    "directory": str(directory),
+                },
+            )
 
     @staticmethod
     def _escape_ass_path(path: Path) -> str:
-        """
-        ffmpeg ass filter path handling.
-
-        Absolute paths can contain ':' or special chars.
-        For our current Docker/Linux path usage, string path generally works.
-        This keeps one place to adjust later if needed.
-        """
         return str(path)
 
     @classmethod
@@ -147,11 +191,9 @@ class VideoService:
         command = [
             "ffmpeg",
             "-y",
-
             "-i", str(intro_music_path),
             "-i", str(speech_audio_path),
             "-i", str(outro_music_path),
-
             "-filter_complex",
             (
                 f"[0:a]atrim=0:{intro_duration + 2},"
@@ -169,14 +211,15 @@ class VideoService:
                 "[intro][speech]amix=inputs=2:duration=longest:dropout_transition=0[mixed_intro_speech];"
                 "[mixed_intro_speech][outro]concat=n=2:v=0:a=1[final]"
             ),
-
             "-map", "[final]",
             "-ac", "2",
             "-ar", "44100",
             str(output_path),
         ]
 
-        cls._run(command)
+        cls._run(command, step="build_final_audio")
+
+        cls._ensure_file_exists(output_path, "Final audio output")
 
     @classmethod
     def _get_media_duration(cls, path: Path) -> float:
@@ -192,20 +235,180 @@ class VideoService:
             command,
             capture_output=True,
             text=True,
+            step="probe_media_duration",
         )
 
-        data = json.loads(result.stdout)
-        return float(data["format"]["duration"])
+        try:
+            data = json.loads(result.stdout)
+            return float(data["format"]["duration"])
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise FFprobeExecutionError(
+                "Media duration could not be parsed.",
+                technical_message=f"Invalid ffprobe output: {result.stdout}",
+                step="probe_media_duration",
+                metadata={
+                    "path": str(path),
+                    "stdout_tail": cls._tail(result.stdout),
+                },
+            ) from exc
+
+    @classmethod
+    def _run(
+        cls,
+        command: list[str],
+        capture_output: bool = True,
+        text: bool = True,
+        *,
+        step: str = "media_command",
+    ):
+        try:
+            return subprocess.run(
+                command,
+                check=True,
+                capture_output=capture_output,
+                text=text,
+            )
+
+        except FileNotFoundError as exc:
+            tool_name = command[0] if command else "media_tool"
+
+            logger.exception(
+                "Media command tool not found. step=%s tool=%s",
+                step,
+                tool_name,
+            )
+
+            raise MediaToolMissingError(
+                f"Media tool not found: {tool_name}",
+                technical_message=str(exc),
+                step=step,
+                metadata={
+                    "tool": tool_name,
+                    "command": cls._safe_command(command),
+                },
+            ) from exc
+
+        except subprocess.CalledProcessError as exc:
+            stdout = exc.stdout or ""
+            stderr = exc.stderr or ""
+            error_code = cls._detect_command_error_code(stderr=stderr, stdout=stdout)
+
+            logger.exception(
+                "Media command failed. step=%s returncode=%s error_code=%s stderr_tail=%s",
+                step,
+                exc.returncode,
+                error_code,
+                cls._tail(stderr),
+            )
+
+            exception_class = cls._get_execution_exception_class(command)
+
+            raise exception_class(
+                "Media command failed.",
+                user_message=cls._build_user_friendly_message(error_code),
+                technical_message=cls._tail(stderr) or cls._tail(stdout) or str(exc),
+                error_code=error_code,
+                step=step,
+                metadata={
+                    "command": cls._safe_command(command),
+                    "returncode": exc.returncode,
+                    "stdout_tail": cls._tail(stdout, limit=2000),
+                    "stderr_tail": cls._tail(stderr, limit=4000),
+                },
+            ) from exc
 
     @staticmethod
-    def _run(
-        command: list[str],
-        capture_output: bool = False,
-        text: bool = False,
-    ):
-        return subprocess.run(
-            command,
-            check=True,
-            capture_output=capture_output,
-            text=text,
+    def _get_execution_exception_class(command: list[str]):
+        executable = command[0] if command else ""
+
+        if executable == "ffprobe":
+            return FFprobeExecutionError
+
+        return FFmpegExecutionError
+
+    @classmethod
+    def _build_user_friendly_message(cls, error_code: str) -> str:
+        messages = {
+            "media_input_file_missing": (
+                "Video oluşturulamadı. Gerekli ses, altyazı, arka plan veya "
+                "müzik dosyalarından biri bulunamadı."
+            ),
+            "media_input_file_invalid": (
+                "Video oluşturulamadı. Medya dosyalarından biri okunamadı "
+                "veya geçersiz formatta."
+            ),
+            "media_permission_denied": (
+                "Video oluşturulamadı. Sunucu dosya izinleri nedeniyle "
+                "işlemi tamamlayamadı."
+            ),
+            "media_output_write_error": (
+                "Video oluşturulamadı. Sunucu çıktı dosyasını yazamadı. "
+                "Disk alanı veya dosya yolu kontrol edilmeli."
+            ),
+            "ffmpeg_filter_error": (
+                "Video oluşturulamadı. Ses/video birleştirme aşamasında "
+                "teknik bir sorun oluştu."
+            ),
+            "ffmpeg_execution_failed": (
+                "Video oluşturulamadı. Video işleme aracı işlemi tamamlayamadı. "
+                "Lütfen tekrar deneyin."
+            ),
+            "ffprobe_execution_failed": (
+                "Video oluşturulamadı. Medya dosyasının süresi okunamadı."
+            ),
+        }
+
+        return messages.get(
+            error_code,
+            "Video oluşturulamadı. Lütfen pipeline’ı tekrar deneyin. "
+            "Sorun devam ederse teknik loglar kontrol edilmeli.",
         )
+
+    @staticmethod
+    def _detect_command_error_code(*, stderr: str, stdout: str = "") -> str:
+        normalized = f"{stderr or ''}\n{stdout or ''}".lower()
+
+        if "no such file or directory" in normalized:
+            return "media_input_file_missing"
+
+        if "invalid data found when processing input" in normalized:
+            return "media_input_file_invalid"
+
+        if "permission denied" in normalized:
+            return "media_permission_denied"
+
+        if (
+            "no space left on device" in normalized
+            or "error writing" in normalized
+            or "failed to write" in normalized
+            or "could not write header" in normalized
+        ):
+            return "media_output_write_error"
+
+        if (
+            "error initializing complex filters" in normalized
+            or "filter_complex" in normalized
+            or "cannot find a matching stream" in normalized
+            or "stream specifier" in normalized
+            or "error while filtering" in normalized
+        ):
+            return "ffmpeg_filter_error"
+
+        if "ffprobe" in normalized:
+            return "ffprobe_execution_failed"
+
+        return "ffmpeg_execution_failed"
+
+    @staticmethod
+    def _safe_command(command: list[str]) -> list[str]:
+        return [str(part) for part in command]
+
+    @staticmethod
+    def _tail(value: str | bytes | None, *, limit: int = 4000) -> str:
+        if value is None:
+            return ""
+
+        if isinstance(value, bytes):
+            value = value.decode(errors="replace")
+
+        return value[-limit:]

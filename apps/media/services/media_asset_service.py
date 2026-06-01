@@ -1,5 +1,7 @@
 # apps/media/services/media_asset_service.py
 
+from __future__ import annotations
+
 from apps.media.models import ContentMediaAsset
 
 
@@ -23,7 +25,7 @@ class MediaAssetService:
     """
 
     @classmethod
-    def get_or_create_for_content(cls, content):
+    def get_or_create_for_content(cls, content) -> ContentMediaAsset:
         """
         Return the canonical ContentMediaAsset instance for a content item.
 
@@ -61,7 +63,7 @@ class MediaAssetService:
         video_path=None,
         thumbnail_path=None,
         duration_seconds=None,
-    ):
+    ) -> ContentMediaAsset:
         """
         Create/update canonical media asset fields for a content item.
 
@@ -98,7 +100,7 @@ class MediaAssetService:
         return media_asset
 
     @classmethod
-    def clear_for_content(cls, content):
+    def clear_for_content(cls, content) -> ContentMediaAsset:
         """
         Clear canonical media asset fields for a content item.
         """
@@ -146,7 +148,7 @@ class MediaAssetService:
         }
 
     @staticmethod
-    def _serialize_media_asset(media_asset) -> dict:
+    def _serialize_media_asset(media_asset: ContentMediaAsset) -> dict:
         return {
             "audio_path": media_asset.audio_path or "",
             "subtitle_path": media_asset.subtitle_path or "",
@@ -156,7 +158,7 @@ class MediaAssetService:
         }
 
     @staticmethod
-    def _save_if_needed(media_asset, update_fields):
+    def _save_if_needed(media_asset: ContentMediaAsset, update_fields: list[str]) -> None:
         if not update_fields:
             return
 
