@@ -1,5 +1,3 @@
-# apps/short/tasks.py
-
 import logging
 
 from apps.content.models import Content
@@ -9,7 +7,7 @@ from apps.media.storage.key_builder import GeneratedMediaStorageKeyBuilder
 from apps.media.storage.service import GeneratedMediaStorageService
 from apps.pipelines.models import ContentPipelineEvent
 from apps.short.models import ContentShort
-from apps.short.services.short_generator_service import MockShortGeneratorService
+from apps.short.services.short_generator_service import ShortGeneratorService
 from apps.short.services.short_source_service import ShortSourceService
 from apps.short.services.short_video_service import ShortVideoService
 from config.celery_task_decorators import video_task
@@ -30,7 +28,6 @@ def create_short_event(
 ):
     base_metadata = {
         "short_id": short.id,
-        "mock": True,
         "background_music": True,
         "source_type": short.source_type,
         "source_index": short.source_index,
@@ -48,9 +45,9 @@ def create_short_event(
 
 
 @video_task(bind=True)
-def generate_mock_short(self, short_id: int):
+def generate_short(self, short_id: int):
     task_id = get_task_id(self)
-    task_name = "generate_mock_short"
+    task_name = "generate_short"
 
     logger.info(
         "Task started task=%s task_id=%s short_id=%s",
@@ -106,7 +103,7 @@ def generate_mock_short(self, short_id: int):
         create_short_event(
             short=short,
             status="short_rendering",
-            message=f"Mock short rendering started. short_id={short.id}",
+            message=f"Short rendering started. short_id={short.id}",
             metadata={
                 "task_id": task_id,
             },
@@ -167,7 +164,7 @@ def generate_mock_short(self, short_id: int):
         create_short_event(
             short=short,
             status="short_done",
-            message=f"Mock short rendered and stored successfully. short_id={short.id}",
+            message=f"Short rendered and stored successfully. short_id={short.id}",
             metadata={
                 "audio_key": short.audio_path,
                 "video_key": short.video_path,
@@ -227,7 +224,7 @@ def generate_mock_short(self, short_id: int):
                 MediaTempPathService.remove_file_if_exists(path)
 
 
-def create_mock_short_for_content(
+def create_shorts_for_content(
     content_id: int,
     short_type: str = ContentShort.ShortType.DAILY_EXPRESSION,
     language_code: str = "en",
@@ -237,7 +234,7 @@ def create_mock_short_for_content(
 ):
     logger.info(
         (
-            "Creating mock short content_id=%s short_type=%s "
+            "Creating short content_id=%s short_type=%s "
             "language_code=%s duration_seconds=%s source_type=%s source_index=%s"
         ),
         content_id,
@@ -259,7 +256,7 @@ def create_mock_short_for_content(
             source_index=source_index,
         )
 
-    data = MockShortGeneratorService.generate(
+    data = ShortGeneratorService.generate(
         content=content,
         short_type=short_type,
         language_code=language_code,
@@ -275,16 +272,16 @@ def create_mock_short_for_content(
         script=data["script"],
         segments=data["segments"],
         duration_seconds=duration_seconds,
-        source_type=source_type or "",
-        source_index=source_index,
-        source_payload=source_payload,
+        source_type=source_type or data["script"].get("source_type", ""),
+        source_index=source_index if source_index is not None else data["script"].get("source_index"),
+        source_payload=source_payload or data["script"].get("source", {}),
         status=ContentShort.Status.DRAFT,
     )
 
     create_short_event(
         short=short,
         status="short_created",
-        message=f"Mock short created. short_id={short.id}",
+        message=f"Short created from real content source. short_id={short.id}",
         metadata={
             "short_type": short.short_type,
             "duration_seconds": short.duration_seconds,
@@ -292,10 +289,10 @@ def create_mock_short_for_content(
         },
     )
 
-    task = generate_mock_short.delay(short.id)
+    task = generate_short.delay(short.id)
 
     logger.info(
-        "Mock short render task dispatched short_id=%s content_id=%s task_id=%s",
+        "Short render task dispatched short_id=%s content_id=%s task_id=%s",
         short.id,
         content.id,
         task.id,

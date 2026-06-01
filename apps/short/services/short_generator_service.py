@@ -1,28 +1,21 @@
-from apps.learning.services.learning_data_service import LearningDataService
 from apps.short.services.short_source_service import (
     ShortFormat,
     ShortSourceService,
-    ShortSourceType,
 )
 
 
-class MockShortGeneratorService:
+class ShortGeneratorService:
     """
-    AI kullanmadan Content içindeki mevcut learning alanlarından
+    Content içindeki mevcut learning data kaynaklarından
     short script/segment üretir.
 
-    Yeni formatı destekler:
-    - hook
-    - shorts_format
-    - short_script
-    - video_hint
-    - wrong_example / correct_example
-    - cta
+    Desteklenen kaynaklar:
+    - useful_expressions
+    - vocabulary
+    - grammar_notes
 
-    Eski formatı da destekler:
-    - expression / word / title
-    - meaning / explanation
-    - example / examples
+    Bu servis mock/fallback short üretmez.
+    Gerçek source bulunamazsa açık hata verir.
     """
 
     @classmethod
@@ -84,38 +77,40 @@ class MockShortGeneratorService:
             raw.get("expression"),
             raw.get("word"),
             raw.get("title"),
-            "I'm looking forward to...",
         )
+
+        if not expression:
+            raise ValueError("Short source payload must include expression, label, word or title.")
 
         meaning = _first_non_empty_str(
             source_payload.get("meaning"),
             raw.get("meaning"),
             raw.get("explanation"),
-            "To feel excited about something in the future.",
         )
+
+        if not meaning:
+            raise ValueError("Short source payload must include meaning or explanation.")
 
         hook = _first_non_empty_str(
             source_payload.get("hook"),
             raw.get("hook"),
-            f"Use this phrase in English: {expression}",
+            f"Learn this English phrase: {expression}",
         )
 
         examples = source_payload.get("examples") or _examples_from_item(raw)
 
         if not examples:
-            examples = [
-                "I'm looking forward to the weekend.",
-                "She is looking forward to her new job.",
-                "We are looking forward to meeting you.",
-            ]
+            raise ValueError("Short source payload must include at least one example.")
 
         short_script = source_payload.get("short_script")
         if not isinstance(short_script, dict):
-            short_script = raw.get("short_script") if isinstance(raw.get("short_script"), dict) else {}
+            raw_short_script = raw.get("short_script")
+            short_script = raw_short_script if isinstance(raw_short_script, dict) else {}
 
         video_hint = source_payload.get("video_hint")
         if not isinstance(video_hint, dict):
-            video_hint = raw.get("video_hint") if isinstance(raw.get("video_hint"), dict) else {}
+            raw_video_hint = raw.get("video_hint")
+            video_hint = raw_video_hint if isinstance(raw_video_hint, dict) else {}
 
         return {
             "source_type": source_payload.get("source_type") or "",
@@ -144,64 +139,27 @@ class MockShortGeneratorService:
     def _pick_source(cls, content, short_type: str) -> dict:
         sources = ShortSourceService.list_sources(content)
 
-        if short_type in [
-            "daily_expression",
-            "useful_expression",
-        ] and sources["useful_expressions"]:
-            return cls._source_from_payload(sources["useful_expressions"][0])
+        if short_type in ["daily_expression", "useful_expression"]:
+            useful_expressions = sources.get("useful_expressions") or []
+            if useful_expressions:
+                return cls._source_from_payload(useful_expressions[0])
 
-        if short_type == "vocabulary" and sources["vocabulary"]:
-            return cls._source_from_payload(sources["vocabulary"][0])
+        if short_type == "vocabulary":
+            vocabulary = sources.get("vocabulary") or []
+            if vocabulary:
+                return cls._source_from_payload(vocabulary[0])
 
-        if short_type == "grammar" and sources["grammar_notes"]:
-            return cls._source_from_payload(sources["grammar_notes"][0])
+        if short_type == "grammar":
+            grammar_notes = sources.get("grammar_notes") or []
+            if grammar_notes:
+                return cls._source_from_payload(grammar_notes[0])
 
-        return cls._fallback_source()
-
-    @staticmethod
-    def _fallback_source() -> dict:
-        expression = "I'm looking forward to..."
-        meaning = "To feel excited about something that will happen in the future."
-
-        return {
-            "source_type": "",
-            "source_index": None,
-            "type": "expression",
-            "shorts_format": ShortFormat.DAILY_EXPRESSION,
-            "level": "A2",
-            "label": expression,
-            "expression": expression,
-            "meaning": meaning,
-            "hook": "Use this phrase when you are excited about the future.",
-            "examples": [
-                "I'm looking forward to the weekend.",
-                "She is looking forward to her new job.",
-                "We are looking forward to meeting you.",
-            ],
-            "short_script": {
-                "opening": "Use this phrase when you are excited about the future.",
-                "teaching": "Say: I'm looking forward to...",
-                "examples": [
-                    "I'm looking forward to the weekend.",
-                    "She is looking forward to her new job.",
-                    "We are looking forward to meeting you.",
-                ],
-                "cta": "Write one sentence with: I'm looking forward to...",
-            },
-            "video_hint": {
-                "duration_seconds": 25,
-                "subtitle_focus": expression,
-                "visual_idea": "simple English learning card",
-            },
-            "word": "",
-            "title": "",
-            "rule": "",
-            "wrong_example": "",
-            "correct_example": "",
-            "when_to_use": "",
-            "mini_dialogue": [],
-            "raw": {},
-        }
+        raise ValueError(
+            (
+                "No real short source found for content. "
+                f"content_id={content.id} short_type={short_type}"
+            )
+        )
 
     @classmethod
     def _build_script(
@@ -284,10 +242,8 @@ class MockShortGeneratorService:
 
         if shorts_format == ShortFormat.COMMON_MISTAKE or short_type == "grammar":
             raw_segments = cls._build_common_mistake_segments(source)
-
         elif shorts_format == ShortFormat.QUICK_WORD or short_type == "vocabulary":
             raw_segments = cls._build_quick_word_segments(source)
-
         else:
             raw_segments = cls._build_daily_expression_segments(source)
 
@@ -434,11 +390,7 @@ class MockShortGeneratorService:
 
         correction = _first_non_empty_str(
             short_script.get("correction"),
-            (
-                f"Say: {correct_example}"
-                if correct_example
-                else f"Use: {expression}"
-            ),
+            f"Say: {correct_example}" if correct_example else f"Use: {expression}",
         )
 
         teaching = _first_non_empty_str(
@@ -516,7 +468,7 @@ class MockShortGeneratorService:
             raise ValueError("Total segment duration must be greater than zero.")
 
         if total == duration_seconds:
-            return cls_indexed_segments(raw_segments)
+            return _indexed_segments(raw_segments)
 
         scale = duration_seconds / total
 
@@ -532,7 +484,7 @@ class MockShortGeneratorService:
         if adjusted[-1]["duration"] <= 0:
             adjusted[-1]["duration"] = 1
 
-        return cls_indexed_segments(adjusted)
+        return _indexed_segments(adjusted)
 
     @staticmethod
     def _normalize_duration_seconds(duration_seconds: int) -> int:
@@ -623,7 +575,7 @@ def _shorten(text: str, limit: int) -> str:
     return text[: limit - 3].rstrip() + "..."
 
 
-def cls_indexed_segments(segments):
+def _indexed_segments(segments: list[dict]) -> list[dict]:
     start = 0
     output = []
 

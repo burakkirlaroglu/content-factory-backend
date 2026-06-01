@@ -20,7 +20,7 @@ from apps.short.serializers import (
     GenerateMockShortSerializer,
 )
 from apps.short.services.short_source_service import ShortSourceService
-from apps.short.tasks import create_mock_short_for_content
+from apps.short.tasks import create_shorts_for_content
 
 
 class ContentShortsAPIView(APIView):
@@ -75,7 +75,7 @@ class ContentMockShortGenerateAPIView(APIView):
         source_index = serializer.validated_data.get("source_index", None)
 
         try:
-            short, task = create_mock_short_for_content(
+            short, task = create_shorts_for_content(
                 content_id=content.id,
                 short_type=serializer.validated_data["short_type"],
                 language_code=serializer.validated_data["language_code"],
