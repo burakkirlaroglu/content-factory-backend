@@ -21,6 +21,9 @@ COMPOSE_PROD = docker compose \
 	-f docker/compose/nginx.yml \
 	-f docker/compose/prod.yml
 
+DOMAIN ?= app.prodpodcast.com
+LOCAL_IP ?= 127.0.0.1
+
 
 # ---------------------------------------------------------------------
 # Local development
@@ -157,8 +160,11 @@ prod-nginx-test:
 
 .PHONY: prod-health
 prod-health:
-	curl -fsS http://localhost/nginx-health
-	curl -fsS http://localhost/api/health/
+	#@echo "Checking nginx health..."
+	curl -fsS http://$(LOCAL_IP)/nginx-health
+	@echo "Checking backend health through HTTPS nginx..."
+	curl -fsS --resolve $(DOMAIN):443:$(LOCAL_IP) https://$(DOMAIN)/api/health/
+	@echo "Production health check passed."
 
 .PHONY: prod-env-check
 prod-env-check:
