@@ -160,9 +160,9 @@ prod-nginx-test:
 
 .PHONY: prod-health
 prod-health:
-	#@echo "Checking nginx health..."
-	curl -fsS http://$(LOCAL_IP)/nginx-health
-	@echo "Checking backend health through HTTPS nginx..."
+	@echo "Checking nginx health through production domain routing..."
+	curl -fsS --resolve $(DOMAIN):80:$(LOCAL_IP) http://$(DOMAIN)/nginx-health
+	@echo "Checking backend health through production HTTPS routing..."
 	curl -fsS --resolve $(DOMAIN):443:$(LOCAL_IP) https://$(DOMAIN)/api/health/
 	@echo "Production health check passed."
 
