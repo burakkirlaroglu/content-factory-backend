@@ -53,7 +53,6 @@ INSTALLED_APPS = [
     "apps.publishing.apps.PublishingConfig",
     "apps.devtools",
     "apps.settings",
-    "apps.analytics",
     "apps.notifications",
 ]
 
