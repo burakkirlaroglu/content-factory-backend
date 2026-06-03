@@ -1,4 +1,5 @@
 # apps/publishing/services/metadata_service.py
+# sonra apps/exports/services/metadata_service.py olabilir
 
 from apps.learning.services.learning_data_service import LearningDataService
 from apps.scripts.services.script_data_service import ScriptDataService
@@ -10,7 +11,45 @@ class MetadataService:
         script_payload = ScriptDataService.get_payload_for_content(content)
         dialogue = script_payload.get("dialogue") or []
 
-        transcript = ""
+        transcript = MetadataService._build_transcript(dialogue)
+        learning_payload = LearningDataService.get_payload_for_content(content)
+
+        vocabulary = learning_payload.get("vocabulary") or []
+        grammar_notes = learning_payload.get("grammar_notes") or []
+        useful_expressions = learning_payload.get("useful_expressions") or []
+
+        return {
+            "title": MetadataService._build_title(content),
+            "description": MetadataService._build_description(
+                content=content,
+                transcript=transcript,
+                vocabulary=vocabulary,
+                useful_expressions=useful_expressions,
+                grammar_notes=grammar_notes,
+            ),
+            "tags": MetadataService._build_tags(content),
+        }
+
+    @staticmethod
+    def _build_title(content):
+        return (
+            f"{content.title} | "
+            f"{content.level} {content.language.title()} Conversation"
+        )
+
+    @staticmethod
+    def _build_tags(content):
+        return [
+            content.language,
+            "language learning",
+            "conversation",
+            content.level,
+            content.topic,
+        ]
+
+    @staticmethod
+    def _build_transcript(dialogue):
+        lines = []
 
         for item in dialogue:
             if not isinstance(item, dict):
@@ -18,20 +57,27 @@ class MetadataService:
 
             speaker = item.get("speaker", "")
             text = item.get("text", "")
-            transcript += f"{speaker}: {text}\n"
 
-        learning_payload = LearningDataService.get_payload_for_content(content)
+            if not text:
+                continue
 
-        vocabulary = learning_payload["vocabulary"]
-        grammar_notes = learning_payload["grammar_notes"]
-        useful_expressions = learning_payload["useful_expressions"]
+            if speaker:
+                lines.append(f"{speaker}: {text}")
+            else:
+                lines.append(text)
 
-        return {
-            "youtube_title": (
-                f"{content.title} | "
-                f"{content.level} {content.language.title()} Conversation"
-            ),
-            "youtube_description": f"""
+        return "\n".join(lines)
+
+    @staticmethod
+    def _build_description(
+        *,
+        content,
+        transcript,
+        vocabulary,
+        useful_expressions,
+        grammar_notes,
+    ):
+        return f"""
 Learn {content.language} with a natural conversation.
 
 Topic: {content.topic}
@@ -47,15 +93,7 @@ Useful Expressions:
 
 Grammar Notes:
 {MetadataService._format_grammar(grammar_notes)}
-""".strip(),
-            "youtube_tags": [
-                content.language,
-                "language learning",
-                "conversation",
-                content.level,
-                content.topic,
-            ],
-        }
+""".strip()
 
     @staticmethod
     def _format_vocabulary(items):

@@ -7,7 +7,6 @@ from apps.content.views import (
     ContentPipelineStartAPIView,
     ContentScriptGenerateAPIView,
     ContentStatusAPIView,
-    ContentYouTubeUploadStartAPIView,
     ManualConversationPipelineStartAPIView,
     ManualConversationSubmitAPIView, ContentGeneratedMediaDownloadAPIView,
 )
@@ -39,13 +38,6 @@ urlpatterns = [
         "contents/<int:content_id>/manual-conversation/start-pipeline/",
         ManualConversationPipelineStartAPIView.as_view(),
         name="manual-conversation-start-pipeline",
-    ),
-
-    # YouTube upload flow
-    path(
-        "contents/<int:content_id>/youtube/upload/",
-        ContentYouTubeUploadStartAPIView.as_view(),
-        name="content-youtube-upload",
     ),
 
     path(

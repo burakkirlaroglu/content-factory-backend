@@ -1,7 +1,6 @@
 # apps/content/tests/test_view_throttles.py
 
 from apps.accounts.throttles import (
-    AdminActionRateThrottle,
     ExpensiveGenerationRateThrottle,
     GenerationRateThrottle,
     ReadRateThrottle,
@@ -13,7 +12,6 @@ from apps.content.views import (
     ContentPipelineStartAPIView,
     ContentScriptGenerateAPIView,
     ContentStatusAPIView,
-    ContentYouTubeUploadStartAPIView,
     ManualConversationPipelineStartAPIView,
     ManualConversationSubmitAPIView,
 )
@@ -43,7 +41,3 @@ def test_content_script_generate_uses_expensive_generation_throttle():
 
 def test_content_pipeline_start_uses_expensive_generation_throttle():
     assert ExpensiveGenerationRateThrottle in ContentPipelineStartAPIView.throttle_classes
-
-
-def test_youtube_upload_uses_admin_action_throttle():
-    assert AdminActionRateThrottle in ContentYouTubeUploadStartAPIView.throttle_classes

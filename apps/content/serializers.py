@@ -6,7 +6,7 @@ from apps.content.models import Content
 from apps.learning.services.learning_data_service import LearningDataService
 from apps.media.services.media_asset_service import MediaAssetService
 from apps.pipelines.serializers import ContentPipelineEventSerializer
-from apps.publishing.services.publication_service import YouTubePublicationService
+from apps.publishing.services.export_metadata_service import ExportMetadataService
 from apps.scripts.serializers import (
     ContentEpisodePlanSerializer,
     ContentSectionSerializer,
@@ -98,11 +98,14 @@ class ManualConversationSubmitSerializer(serializers.Serializer):
 
 class ContentArtifactSerializerMixin:
     """
-    Content üzerindeki legacy artifact alanlarını doğrudan okumamak için
+    Content üzerindeki artifact alanlarını doğrudan okumamak için
     serializer seviyesinde domain service-backed accessor sağlar.
 
-    Bu sayede API response backward compatible kalabilir; fakat source of truth
-    Content modelindeki legacy alanlar değil, ilgili domain modelleri olur.
+    Source of truth:
+    - script data: ScriptDataService
+    - learning data: LearningDataService
+    - media paths: MediaAssetService
+    - export metadata: ExportMetadataService
     """
 
     def _get_script_payload(self, obj):
@@ -125,13 +128,13 @@ class ContentArtifactSerializerMixin:
 
         return obj._media_payload_cache
 
-    def _get_publication_payload(self, obj):
-        if not hasattr(obj, "_publication_payload_cache"):
-            obj._publication_payload_cache = (
-                YouTubePublicationService.get_payload_for_content(obj)
+    def _get_export_metadata_payload(self, obj):
+        if not hasattr(obj, "_export_metadata_payload_cache"):
+            obj._export_metadata_payload_cache = (
+                ExportMetadataService.get_payload_for_content(obj)
             )
 
-        return obj._publication_payload_cache
+        return obj._export_metadata_payload_cache
 
     def _get_dialogue_word_count(self, obj):
         script_payload = self._get_script_payload(obj)
@@ -184,10 +187,9 @@ class ContentDetailSerializer(
     subtitle_path = serializers.SerializerMethodField()
     video_path = serializers.SerializerMethodField()
 
-    youtube_title = serializers.SerializerMethodField()
-    youtube_description = serializers.SerializerMethodField()
-    youtube_tags = serializers.SerializerMethodField()
-    youtube_video_id = serializers.SerializerMethodField()
+    export_title = serializers.SerializerMethodField()
+    export_description = serializers.SerializerMethodField()
+    export_tags = serializers.SerializerMethodField()
 
     episode_plan = ContentEpisodePlanSerializer(read_only=True)
     sections = ContentSectionSerializer(many=True, read_only=True)
@@ -219,10 +221,9 @@ class ContentDetailSerializer(
             "audio_path",
             "subtitle_path",
             "video_path",
-            "youtube_title",
-            "youtube_description",
-            "youtube_tags",
-            "youtube_video_id",
+            "export_title",
+            "export_description",
+            "export_tags",
             "episode_plan",
             "sections",
             "pipeline_events",
@@ -278,17 +279,14 @@ class ContentDetailSerializer(
     def get_video_path(self, obj):
         return self._get_media_payload(obj).get("video_path")
 
-    def get_youtube_title(self, obj):
-        return self._get_publication_payload(obj).get("title")
+    def get_export_title(self, obj):
+        return self._get_export_metadata_payload(obj).get("title")
 
-    def get_youtube_description(self, obj):
-        return self._get_publication_payload(obj).get("description")
+    def get_export_description(self, obj):
+        return self._get_export_metadata_payload(obj).get("description")
 
-    def get_youtube_tags(self, obj):
-        return self._get_publication_payload(obj).get("tags") or []
-
-    def get_youtube_video_id(self, obj):
-        return self._get_publication_payload(obj).get("video_id")
+    def get_export_tags(self, obj):
+        return self._get_export_metadata_payload(obj).get("tags") or []
 
 
 class ContentListSerializer(
@@ -354,29 +352,23 @@ class ContentStatusSerializer(serializers.ModelSerializer):
     def get_progress(self, obj):
         progress_map = {
             "pending": 0,
-
             "waiting_manual_conversation": 5,
             "manual_conversation_validating": 10,
             "manual_conversation_ready": 20,
-
             "planning": 5,
             "plan_generated": 10,
             "sections_generating": 15,
             "sections_generated": 25,
             "dialogue_polishing": 30,
             "dialogue_generated": 35,
-
             "script_quality_failed": 36,
             "script_quality_passed": 40,
-
             "timeline_generated": 50,
             "audio_generated": 65,
             "subtitle_generated": 78,
             "video_rendered": 88,
-
             "metadata_generated": 94,
-            "uploaded": 98,
-
+            "ready_for_export": 98,
             "done": 100,
             "failed": 100,
         }
@@ -386,27 +378,23 @@ class ContentStatusSerializer(serializers.ModelSerializer):
     def get_current_step(self, obj):
         step_map = {
             "pending": "Waiting to start",
-
             "waiting_manual_conversation": "Waiting for manual conversation",
             "manual_conversation_validating": "Validating manual conversation",
             "manual_conversation_ready": "Manual conversation is ready",
-
             "planning": "Creating episode plan",
             "plan_generated": "Episode plan generated",
             "sections_generating": "Generating dialogue sections",
             "sections_generated": "Dialogue sections generated",
             "dialogue_polishing": "Assembling final dialogue",
             "dialogue_generated": "Dialogue generated",
-
             "script_quality_failed": "Script quality failed. Media pipeline stopped.",
             "script_quality_passed": "Script quality passed. Media pipeline can continue.",
-
             "timeline_generated": "Timeline generated",
             "audio_generated": "Audio generated",
             "subtitle_generated": "Subtitles generated",
             "video_rendered": "Video rendered",
-            "metadata_generated": "YouTube metadata generated",
-            "uploaded": "Uploaded",
+            "metadata_generated": "Export metadata generated",
+            "ready_for_export": "Ready for export",
             "done": "Completed",
             "failed": "Failed",
         }

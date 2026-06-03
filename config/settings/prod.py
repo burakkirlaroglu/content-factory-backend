@@ -274,7 +274,6 @@ def before_send_sentry_event(event, hint):
                     "authorization",
                     "cookie",
                     "env",
-                    "youtube",
                     "openai",
                     "elevenlabs",
                     "manual_conversation",

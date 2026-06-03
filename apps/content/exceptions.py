@@ -40,19 +40,7 @@ class SceneMissing(APIException):
     default_code = "scene_missing"
 
 
-class ContentNotReadyForYouTubeUpload(APIException):
-    status_code = 400
-    default_detail = "Content must be done before YouTube upload can start."
-    default_code = "content_not_ready_for_youtube_upload"
-
-
 class ContentVideoPathMissing(APIException):
     status_code = 400
     default_detail = "Content has no generated video_path."
     default_code = "content_video_path_missing"
-
-
-class ContentAlreadyUploadedToYouTube(APIException):
-    status_code = 409
-    default_detail = "Content has already been uploaded to YouTube."
-    default_code = "content_already_uploaded_to_youtube"

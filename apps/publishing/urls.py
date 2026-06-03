@@ -1,11 +1,11 @@
 from django.urls import path
 
-from apps.publishing.views import ContentYouTubePublicationAPIView
+from apps.publishing.views import ContentExportMetadataAPIView
 
 urlpatterns = [
     path(
-        "contents/<int:content_id>/youtube/",
-        ContentYouTubePublicationAPIView.as_view(),
-        name="content-youtube-publication",
+        "contents/<int:content_id>/export-metadata/",
+        ContentExportMetadataAPIView.as_view(),
+        name="content-export-metadata",
     ),
 ]

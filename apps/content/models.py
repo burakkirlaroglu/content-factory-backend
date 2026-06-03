@@ -51,9 +51,9 @@ class Content(models.Model):
         ("subtitle_generated", "Subtitle Generated"),
         ("video_rendered", "Video Rendered"),
 
-        # YouTube
+        # Export
         ("metadata_generated", "Metadata Generated"),
-        ("uploaded", "Uploaded"),
+        ("ready_for_export", "Ready For Export"),
 
         # Final
         ("done", "Done"),

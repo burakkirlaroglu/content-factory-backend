@@ -40,8 +40,9 @@ class ContentStatus:
     METADATA_GENERATING = "metadata_generating"
     METADATA_GENERATED = "metadata_generated"
 
+    READY_FOR_EXPORT = "ready_for_export"
+
     DONE = "done"
-    UPLOADED = "uploaded"
     FAILED = "failed"
 
 

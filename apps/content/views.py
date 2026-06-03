@@ -5,15 +5,12 @@ from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 
 from rest_framework import status
-from rest_framework.exceptions import ValidationError, PermissionDenied, NotFound
+from rest_framework.exceptions import ValidationError, NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanGenerateContent, CanViewContent, IsAdminRole, CanDownloadGeneratedMedia
+from apps.accounts.permissions import CanGenerateContent, CanViewContent, CanDownloadGeneratedMedia
 from apps.content.exceptions import (
-    ContentAlreadyUploadedToYouTube,
-    ContentNotReadyForYouTubeUpload,
-    ContentVideoPathMissing,
     InvalidManualConversationContent,
     ManualConversationMissing,
     ManualConversationPipelineStartNotAllowed,
@@ -34,18 +31,14 @@ from apps.content.tasks import (
     apply_manual_conversation,
     run_content_pipeline,
     run_manual_conversation_pipeline,
-    upload_to_youtube,
 )
-from apps.media.services.file_output_guard import FileOutputGuard, GeneratedFileEmptyError, GeneratedFileMissingError
+from apps.media.services.file_output_guard import FileOutputGuard
 from apps.media.services.media_asset_service import MediaAssetService
 from apps.media.services.media_temp_path_service import MediaTempPathService
 from apps.media.storage.service import GeneratedMediaStorageService
-from apps.pipelines.services.pipeline_event_service import PipelineEventService
-from apps.publishing.services.publication_service import YouTubePublicationService
 from apps.scripts.services.dialogue_service import DialogueService
 from apps.scripts.services.script_data_service import ScriptDataService
 from apps.accounts.throttles import (
-    AdminActionRateThrottle,
     ExpensiveGenerationRateThrottle,
     GenerationRateThrottle,
     ReadRateThrottle,
@@ -278,71 +271,6 @@ class ManualConversationPipelineStartAPIView(APIView):
         )
 
 
-class ContentYouTubeUploadStartAPIView(APIView):
-    """
-    Existing content için YouTube upload task'ını başlatır.
-
-    Bu endpoint upload işlemini senkron yapmaz.
-    Sadece mevcut upload_to_youtube Celery task'ını kuyruğa atar.
-    """
-
-    permission_classes = [IsAdminRole]
-    throttle_classes = [AdminActionRateThrottle]
-
-    def post(self, request, content_id):
-        content = get_object_or_404(Content, id=content_id)
-
-        if content.status != "done":
-            raise ContentNotReadyForYouTubeUpload(
-                detail={
-                    "detail": ContentNotReadyForYouTubeUpload.default_detail,
-                    "current_status": content.status,
-                }
-            )
-
-        media_payload = MediaAssetService.get_payload_for_content(content)
-        publication_payload = YouTubePublicationService.get_payload_for_content(content)
-
-        video_path = media_payload.get("video_path")
-        youtube_video_id = publication_payload.get("video_id")
-        youtube_title = publication_payload.get("title")
-
-        if not video_path:
-            raise ContentVideoPathMissing()
-
-        if youtube_video_id:
-            raise ContentAlreadyUploadedToYouTube(
-                detail={
-                    "detail": ContentAlreadyUploadedToYouTube.default_detail,
-                    "content_id": content.id,
-                    "youtube_video_id": youtube_video_id,
-                    "status": content.status,
-                }
-            )
-
-        PipelineEventService.create(
-            content_id=content.id,
-            status="youtube_upload_queued",
-            message="YouTube upload task has been queued.",
-            metadata={
-                "video_path": video_path,
-                "youtube_title": youtube_title,
-            },
-        )
-
-        task = upload_to_youtube.delay(content.id)
-
-        return Response(
-            {
-                "content_id": content.id,
-                "task_id": task.id,
-                "status": content.status,
-                "message": "YouTube upload task queued.",
-            },
-            status=status.HTTP_202_ACCEPTED,
-        )
-
-
 class ContentGeneratedMediaDownloadAPIView(APIView):
     """
     Secure generated media download endpoint.
@@ -413,9 +341,9 @@ class ContentGeneratedMediaDownloadAPIView(APIView):
             )
 
         destination_path = (
-            MediaTempPathService.get_content_workdir(content.id)
-            / "downloads"
-            / self.FILENAME_MAP[asset_type]
+                MediaTempPathService.get_content_workdir(content.id)
+                / "downloads"
+                / self.FILENAME_MAP[asset_type]
         )
 
         downloaded_path = GeneratedMediaStorageService.download_file(

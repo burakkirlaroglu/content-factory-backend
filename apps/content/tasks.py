@@ -19,8 +19,8 @@ from apps.media.storage.service import GeneratedMediaStorageService
 from apps.notifications.services.content_pipeline_notification_service import ContentPipelineNotificationService
 from apps.pipelines.services.pipeline_event_service import PipelineEventService
 from apps.pipelines.services.pipeline_state_service import PipelineStateService
+from apps.publishing.services.export_metadata_service import ExportMetadataService
 from apps.publishing.services.metadata_service import MetadataService
-from apps.publishing.services.publication_service import YouTubePublicationService
 from apps.scripts.services.dialogue_service import DialogueService
 from apps.scripts.services.manual_conversation_service import (
     ManualConversationService,
@@ -1146,7 +1146,7 @@ def render_video(self, content_id: int):
                 MediaTempPathService.remove_file_if_exists(path)
 
 
-@llm_task(bind=True)
+@default_task(bind=True)
 def generate_metadata(self, content_id: int):
     task_id = get_task_id(self)
     task_name = "generate_metadata"
@@ -1154,61 +1154,29 @@ def generate_metadata(self, content_id: int):
 
     try:
         content = get_content(content_id)
-        script_payload = get_script_payload(content)
-        publication_payload = YouTubePublicationService.get_payload_for_content(content)
 
-        if publication_payload.get("title") and publication_payload.get("description"):
-            add_pipeline_event(
-                content_id=content_id,
-                status="metadata_skipped",
-                message="Publishing metadata already exists. Skipping metadata generation.",
-                metadata={
-                    "title": publication_payload.get("title"),
-                    "status": publication_payload.get("status"),
-                    "task_id": task_id,
-                },
-            )
+        payload = MetadataService.generate(content)
 
-            logger.info(
-                "Task skipped task=%s task_id=%s content_id=%s reason=metadata_exists",
-                task_name,
-                task_id,
-                content_id,
-            )
-
-            schedule_continue_pipeline(content_id)
-            return content_id
-
-        if not script_payload["dialogue"]:
-            raise ValueError("Cannot generate metadata because dialogue is empty.")
-
-        add_pipeline_event(
-            content_id=content_id,
-            status=ContentStatus.METADATA_GENERATING,
-            message="Metadata generation started.",
-            metadata={
-                "task_id": task_id,
+        metadata = ExportMetadataService.update_for_content(
+            content=content,
+            title=payload.get("title", ""),
+            description=payload.get("description", ""),
+            tags=payload.get("tags", []),
+            extra={
+                "source": "content_factory",
+                "metadata_type": "export",
             },
         )
 
-        metadata = MetadataService.generate(content)
+        content.status = "metadata_generated"
+        content.save(update_fields=["status", "updated_at"])
 
-        publication = YouTubePublicationService.update_metadata_for_content(
-            content=content,
-            title=metadata["youtube_title"],
-            description=metadata["youtube_description"],
-            tags=metadata["youtube_tags"],
-        )
-
-        PipelineStateService.mark_completed(
-            content=content,
-            step=PipelineStep.GENERATE_METADATA,
-            status=ContentStatus.METADATA_GENERATED,
-            message="Metadata generated successfully.",
+        add_pipeline_event(
+            content_id=content_id,
+            status="metadata_generated",
+            message="Export metadata generated.",
             metadata={
-                "youtube_title": publication.title,
-                "youtube_tags": publication.tags,
-                "publication_status": publication.status,
+                "metadata_id": metadata.id,
                 "task_id": task_id,
             },
         )
@@ -1217,136 +1185,16 @@ def generate_metadata(self, content_id: int):
             task_name,
             content_id,
             task_id,
-            publication_status=publication.status,
-        )
-
-        schedule_continue_pipeline(content_id)
-
-        return content_id
-
-    except Exception as exc:
-        content = get_content(content_id)
-
-        YouTubePublicationService.mark_failed(content, str(exc))
-
-        PipelineStateService.mark_failed(
-            content=content,
-            step=PipelineStep.GENERATE_METADATA,
-            error_message=str(exc),
-        )
-
-        logger.exception(
-            "Task failed task=%s task_id=%s content_id=%s",
-            task_name,
-            task_id,
-            content_id,
-        )
-        raise
-
-
-@default_task(bind=True)
-def upload_to_youtube(self, content_id: int):
-    task_id = get_task_id(self)
-    task_name = "upload_to_youtube"
-    log_task_started(task_name, content_id, task_id)
-
-    try:
-        content = get_content(content_id)
-        media_payload = get_media_payload(content)
-
-        video_path = media_payload.get("video_path")
-
-        if not video_path:
-            raise ValueError("Cannot upload to YouTube because video_path is empty.")
-
-        FileOutputGuard.assert_exists_and_not_empty(
-            video_path,
-            label="Video required for YouTube upload",
-        )
-
-        publication = YouTubePublicationService.mark_uploading(content)
-
-        add_pipeline_event(
-            content_id=content_id,
-            status="youtube_uploading",
-            message="YouTube upload started.",
-            metadata={
-                "video_path": video_path,
-                "publication_status": publication.status,
-                "task_id": task_id,
-            },
-        )
-
-        from apps.publishing.services.youtube_service import YouTubeService
-
-        response = YouTubeService().upload_content(content)
-
-        video_id = response.get("id")
-
-        if not video_id:
-            raise ValueError("YouTube upload response does not contain video id.")
-
-        publication = YouTubePublicationService.mark_uploaded(
-            content=content,
-            video_id=video_id,
-            response=response,
-        )
-
-        content.status = "uploaded"
-        content.save(
-            update_fields=[
-                "status",
-                "updated_at",
-            ]
-        )
-
-        add_pipeline_event(
-            content_id=content_id,
-            status="uploaded",
-            message="Content uploaded to YouTube.",
-            metadata={
-                "youtube_video_id": publication.video_id,
-                "youtube_url": publication.url,
-                "publication_status": publication.status,
-                "task_id": task_id,
-            },
-        )
-
-        ContentPipelineNotificationService.notify_youtube_uploaded(
-            content,
-            youtube_url=publication.url,
-        )
-
-        log_task_completed(
-            task_name,
-            content_id,
-            task_id,
-            youtube_video_id=publication.video_id,
-            publication_status=publication.status,
+            metadata_id=metadata.id,
+            metadata_status=metadata.status,
         )
 
         return content_id
 
     except Exception as exc:
+        content = get_content(content_id)
+        ExportMetadataService.mark_failed(content, str(exc))
         ContentStatusService.set_failed(content_id, str(exc))
-
-        try:
-            content = get_content(content_id)
-            YouTubePublicationService.mark_failed(content, str(exc))
-        except Exception:
-            logger.exception(
-                "Could not mark YouTube publication as failed task=%s task_id=%s content_id=%s",
-                task_name,
-                task_id,
-                content_id,
-            )
-
-        logger.exception(
-            "Task failed task=%s task_id=%s content_id=%s",
-            task_name,
-            task_id,
-            content_id,
-        )
         raise
 
 

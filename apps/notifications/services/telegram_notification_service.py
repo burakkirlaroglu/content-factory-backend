@@ -54,10 +54,10 @@ class TelegramNotificationService:
 
     @classmethod
     def notify_video_rendered(
-        cls,
-        *,
-        content_id: int,
-        title: str,
+            cls,
+            *,
+            content_id: int,
+            title: str,
     ) -> TelegramNotificationResult:
         return cls.send_message(
             "\n".join(
@@ -71,11 +71,11 @@ class TelegramNotificationService:
 
     @classmethod
     def notify_pipeline_failed(
-        cls,
-        *,
-        content_id: int,
-        title: str,
-        error_message: str | None = None,
+            cls,
+            *,
+            content_id: int,
+            title: str,
+            error_message: str | None = None,
     ) -> TelegramNotificationResult:
         lines = [
             "❌ Pipeline failed",
@@ -85,24 +85,5 @@ class TelegramNotificationService:
 
         if error_message:
             lines.append(f"Error: {error_message[:500]}")
-
-        return cls.send_message("\n".join(lines))
-
-    @classmethod
-    def notify_youtube_uploaded(
-        cls,
-        *,
-        content_id: int,
-        title: str,
-        youtube_url: str | None = None,
-    ) -> TelegramNotificationResult:
-        lines = [
-            "🚀 YouTube upload completed",
-            f"Content ID: {content_id}",
-            f"Title: {title}",
-        ]
-
-        if youtube_url:
-            lines.append(f"URL: {youtube_url}")
 
         return cls.send_message("\n".join(lines))

@@ -1,22 +1,19 @@
 from rest_framework import serializers
 
-from apps.publishing.models import ContentYouTubePublication
+from apps.publishing.models import ContentExportMetadata
 
 
-class ContentYouTubePublicationSerializer(serializers.ModelSerializer):
+class ContentExportMetadataSerializer(serializers.ModelSerializer):
     class Meta:
-        model = ContentYouTubePublication
+        model = ContentExportMetadata
         fields = [
             "id",
             "content",
             "title",
             "description",
             "tags",
-            "video_id",
-            "url",
             "status",
             "error_message",
-            "uploaded_at",
             "extra",
             "created_at",
             "updated_at",
@@ -24,11 +21,8 @@ class ContentYouTubePublicationSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "content",
-            "video_id",
-            "url",
             "status",
             "error_message",
-            "uploaded_at",
             "extra",
             "created_at",
             "updated_at",

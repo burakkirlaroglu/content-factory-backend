@@ -8,7 +8,7 @@ from apps.content.constants import ContentStatus, PipelineStep
 from apps.content.models import Content
 from apps.media.services.media_asset_service import MediaAssetService
 from apps.pipelines.services.pipeline_state_service import PipelineStateService
-from apps.publishing.services.publication_service import YouTubePublicationService
+from apps.publishing.services.export_metadata_service import ExportMetadataService
 from apps.scripts.services.script_data_service import ScriptDataService
 
 
@@ -25,20 +25,16 @@ class PipelineOrchestratorService:
         state = PipelineStateService.get_or_create_for_content(content)
         script = ScriptDataService.get_payload_for_content(content)
         media = MediaAssetService.get_payload_for_content(content)
-        publication = YouTubePublicationService.get_payload_for_content(content)
+        export_metadata = ExportMetadataService.get_payload_for_content(content)
 
-        if content.status == ContentStatus.DONE:
+        if content.status in [
+            ContentStatus.READY_FOR_EXPORT,
+            ContentStatus.DONE,
+        ]:
             return PipelineDecision(
                 step=PipelineStep.COMPLETE,
                 should_schedule_task=False,
-                reason="Content is already done.",
-            )
-
-        if content.status == ContentStatus.UPLOADED:
-            return PipelineDecision(
-                step=PipelineStep.COMPLETE,
-                should_schedule_task=False,
-                reason="Content is already uploaded.",
+                reason="Content is already ready for export.",
             )
 
         if not script["dialogue"]:
@@ -91,20 +87,13 @@ class PipelineOrchestratorService:
                 reason="Video is missing.",
             )
 
-        if not publication["title"] or not publication["description"]:
+        if not export_metadata["title"] or not export_metadata["description"]:
             return PipelineDecision(
                 step=PipelineStep.GENERATE_METADATA,
-                reason="Publishing metadata is missing.",
-            )
-
-        if content.status != ContentStatus.DONE:
-            return PipelineDecision(
-                step=PipelineStep.FINALIZE,
-                reason="All required generated media objects exist. Content should be finalized.",
+                reason="Export metadata is missing.",
             )
 
         return PipelineDecision(
-            step=PipelineStep.COMPLETE,
-            should_schedule_task=False,
-            reason="Pipeline is complete.",
+            step=PipelineStep.FINALIZE,
+            reason="All required generated artifacts exist. Content should be finalized.",
         )

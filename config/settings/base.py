@@ -275,24 +275,6 @@ OUTRO_DURATION_SECONDS = float(os.getenv("OUTRO_DURATION_SECONDS", "6.0"))
 
 
 # ---------------------------------------------------------------------
-# YouTube OAuth
-# ---------------------------------------------------------------------
-
-YOUTUBE_CLIENT_SECRET_FILE = Path(
-    os.getenv(
-        "YOUTUBE_CLIENT_SECRET_FILE",
-        str(BASE_DIR / "config" / "youtube" / "client_secret.json"),
-    )
-)
-
-YOUTUBE_TOKEN_FILE = Path(
-    os.getenv(
-        "YOUTUBE_TOKEN_FILE",
-        str(BASE_DIR / "config" / "youtube" / "token.json"),
-    )
-)
-
-# ---------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------
 

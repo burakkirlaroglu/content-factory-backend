@@ -68,9 +68,6 @@ backups/
 .env.prod
 .env.local
 
-# YouTube OAuth secrets/tokens
-config/youtube/client_secret.json
-config/youtube/token.json
 
 # Shorts
 shorts

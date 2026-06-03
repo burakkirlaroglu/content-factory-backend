@@ -28,17 +28,6 @@ if [ -d "assets" ]; then
   FILES_TO_BACKUP+=("assets")
 fi
 
-# YouTube OAuth token should not be committed, but may be operationally important.
-if [ -f "config/youtube/token.json" ]; then
-  FILES_TO_BACKUP+=("config/youtube/token.json")
-fi
-
-# YouTube client secret is usually recoverable from Google Cloud,
-# but backing it up can be useful if stored only on the server.
-if [ -f "config/youtube/client_secret.json" ]; then
-  FILES_TO_BACKUP+=("config/youtube/client_secret.json")
-fi
-
 if [ "${#FILES_TO_BACKUP[@]}" -eq 0 ]; then
   echo "No files found to backup. Skipping files backup."
   exit 0

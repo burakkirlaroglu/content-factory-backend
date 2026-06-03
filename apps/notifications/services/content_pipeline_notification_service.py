@@ -39,22 +39,3 @@ class ContentPipelineNotificationService:
                 "Pipeline failed Telegram notification failed.",
                 extra={"content_id": getattr(content, "id", None)},
             )
-
-    @classmethod
-    def notify_youtube_uploaded(
-            cls,
-            content,
-            *,
-            youtube_url: str | None = None,
-    ) -> None:
-        try:
-            TelegramNotificationService.notify_youtube_uploaded(
-                content_id=content.id,
-                title=content.title,
-                youtube_url=youtube_url,
-            )
-        except Exception:
-            logger.exception(
-                "YouTube uploaded Telegram notification failed.",
-                extra={"content_id": getattr(content, "id", None)},
-            )
