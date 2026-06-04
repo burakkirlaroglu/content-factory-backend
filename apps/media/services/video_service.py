@@ -77,45 +77,85 @@ class VideoService:
         total_audio_duration = cls._get_media_duration(final_audio_path)
         main_visual_duration = max(total_audio_duration - intro_duration, 0.1)
 
+        FPS = 24
+        VIDEO_WIDTH = 1280
+        VIDEO_HEIGHT = 720
+
+        X264_PRESET = "veryfast"
+        X264_CRF = "26"
+        X264_THREADS = "1"
+        AUDIO_BITRATE = "128k"
+
         command = [
+            # Small VPS friendly priority.
+            # If "ionice" is not available in the Docker image, remove:
+            # "ionice", "-c2", "-n7",
+            "nice", "-n", "10",
+            "ionice", "-c2", "-n7",
+
             "ffmpeg",
             "-y",
+
+            # Background loop for main visual.
             "-stream_loop", "-1",
             "-i", str(background_path),
+
+            # Intro video loop.
             "-stream_loop", "-1",
             "-i", str(intro_video_path),
+
+            # Final audio.
             "-i", str(final_audio_path),
+
             "-filter_complex",
             (
+                # Normalize intro video.
                 f"[1:v]"
-                f"fps=30,"
-                f"scale=1280:720:force_original_aspect_ratio=decrease,"
-                f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+                f"fps={FPS},"
+                f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=decrease,"
+                f"pad={VIDEO_WIDTH}:{VIDEO_HEIGHT}:(ow-iw)/2:(oh-ih)/2,"
                 f"trim=duration={intro_duration},"
                 f"setpts=PTS-STARTPTS"
                 f"[intro_v];"
 
+                # Normalize main/background video.
                 f"[0:v]"
-                f"fps=30,"
-                f"scale=1280:720,"
+                f"fps={FPS},"
+                f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT},"
                 f"trim=duration={main_visual_duration},"
                 f"setpts=PTS-STARTPTS"
                 f"[main_v];"
 
+                # Combine intro + main visual.
                 f"[intro_v][main_v]"
                 f"concat=n=2:v=1:a=0"
                 f"[base_v];"
 
+                # Burn ASS subtitles into final video.
                 f"[base_v]"
                 f"ass={cls._escape_ass_path(subtitle_path)}"
                 f"[final_v]"
             ),
+
             "-map", "[final_v]",
             "-map", "2:a",
+
+            # Video encoding: small VPS friendly.
             "-c:v", "libx264",
+            "-preset", X264_PRESET,
+            "-crf", X264_CRF,
+            "-threads", X264_THREADS,
+
+            # Audio encoding.
             "-c:a", "aac",
+            "-b:a", AUDIO_BITRATE,
+
+            # YouTube/player compatibility.
             "-pix_fmt", "yuv420p",
+
+            # Stop when the shortest stream ends.
             "-shortest",
+
             str(output_path),
         ]
 
