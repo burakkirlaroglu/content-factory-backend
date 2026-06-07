@@ -7,6 +7,8 @@ from django.db import transaction
 from apps.content.constants import PipelineStep
 from apps.content.models import Content
 from apps.pipelines.models import ContentPipelineState
+from apps.pipelines.services.pipeline_generation_quota_service import PipelineGenerationQuotaService, \
+    PipelineGenerationQuotaExceeded
 from apps.pipelines.services.pipeline_orchestrator_service import (
     PipelineOrchestratorService,
 )
@@ -90,6 +92,53 @@ def continue_pipeline(self, content_id: int):
                     "step": decision.step,
                     "paused": True,
                     "reason": decision.reason,
+                }
+
+            try:
+                PipelineGenerationQuotaService.consume_for_step_once_or_raise(
+                    content=content,
+                    user=content.created_by,
+                    step=decision.step,
+                )
+            except PipelineGenerationQuotaExceeded as exc:
+                PipelineStateService.add_event(
+                    content=content,
+                    status="pipeline_quota_blocked",
+                    message="Pipeline blocked because generation quota is exceeded.",
+                    metadata={
+                        "step": decision.step,
+                        "reason": exc.result.reason,
+                        "daily_limit": exc.result.daily_limit,
+                        "used": exc.result.used,
+                        "remaining": exc.result.remaining,
+                        "task_id": task_id,
+                    },
+                )
+
+                logger.info(
+                    (
+                        "Pipeline blocked by quota "
+                        "task=continue_pipeline task_id=%s content_id=%s "
+                        "step=%s reason=%s daily_limit=%s used=%s remaining=%s"
+                    ),
+                    task_id,
+                    content_id,
+                    decision.step,
+                    exc.result.reason,
+                    exc.result.daily_limit,
+                    exc.result.used,
+                    exc.result.remaining,
+                )
+
+                return {
+                    "content_id": content_id,
+                    "step": decision.step,
+                    "scheduled": False,
+                    "blocked": True,
+                    "reason": exc.result.reason,
+                    "daily_limit": exc.result.daily_limit,
+                    "used": exc.result.used,
+                    "remaining": exc.result.remaining,
                 }
 
             PipelineStateService.set_current_step(

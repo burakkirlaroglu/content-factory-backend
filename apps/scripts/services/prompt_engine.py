@@ -1,4 +1,4 @@
-# apps/content/services/prompt_engine.py
+# apps/script/services/prompt_engine.py
 
 import json
 

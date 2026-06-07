@@ -1189,6 +1189,8 @@ def generate_metadata(self, content_id: int):
             metadata_status=metadata.status,
         )
 
+        schedule_continue_pipeline(content_id)
+
         return content_id
 
     except Exception as exc:

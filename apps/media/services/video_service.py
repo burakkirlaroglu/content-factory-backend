@@ -49,7 +49,7 @@ class VideoService:
         cls._ensure_file_exists(background_path, "Background video")
         cls._ensure_file_exists(intro_music_path, "Intro music")
         cls._ensure_file_exists(outro_music_path, "Outro music")
-        cls._ensure_file_exists(speech_audio_path, "Speech audio")
+        cls._ensure_media_readable(speech_audio_path, "Speech audio")
         cls._ensure_file_exists(subtitle_path, "Subtitle file")
 
         final_audio_path = render_workdir / "final_audio.mp3"
@@ -161,7 +161,7 @@ class VideoService:
 
         cls._run(command, step="render_video")
 
-        cls._ensure_file_exists(output_path, "Rendered video output")
+        cls._ensure_media_readable(output_path, "Rendered video output")
 
         return str(output_path)
 
@@ -174,7 +174,7 @@ class VideoService:
                 step="render_video",
                 metadata={
                     "label": label,
-                    "path": str(path),
+                    "path": cls._safe_path(path),
                 },
             )
 
@@ -185,9 +185,81 @@ class VideoService:
                 step="render_video",
                 metadata={
                     "label": label,
-                    "path": str(path),
+                    "path": cls._safe_path(path),
                 },
             )
+
+        size = path.stat().st_size
+
+        if size <= 0:
+            raise MediaInputFileInvalidError(
+                f"{label} is empty.",
+                technical_message=f"{label} is empty: {path}",
+                step="render_video",
+                metadata={
+                    "label": label,
+                    "path": cls._safe_path(path),
+                    "size": size,
+                },
+            )
+
+    @classmethod
+    def _ensure_media_readable(cls, path: Path, label: str) -> None:
+        """
+        Ensures a media file exists, is non-empty, and can be read by ffprobe.
+
+        This is stronger than _ensure_file_exists().
+        It catches cases where a file exists on disk but is still partial,
+        corrupted, or not readable as a valid media container.
+        """
+        cls._ensure_file_exists(path, label)
+
+        command = [
+            "ffprobe",
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "json",
+            str(path),
+        ]
+
+        try:
+            result = cls._run(
+                command,
+                capture_output=True,
+                text=True,
+                step="validate_media_input",
+            )
+
+            data = json.loads(result.stdout or "{}")
+            duration = data.get("format", {}).get("duration")
+
+            if duration is None:
+                raise ValueError("ffprobe output does not contain format.duration")
+
+            duration_value = float(duration)
+
+            if duration_value <= 0:
+                raise ValueError(f"Invalid media duration: {duration_value}")
+
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise MediaInputFileInvalidError(
+                f"{label} is not a readable media file.",
+                user_message=(
+                    "Medya dosyası henüz hazır değil veya okunamıyor. "
+                    "Lütfen birkaç saniye sonra tekrar deneyin."
+                ),
+                technical_message=f"{label} ffprobe validation failed: {exc}",
+                error_code="media_input_file_invalid",
+                step="validate_media_input",
+                metadata={
+                    "label": label,
+                    "path": cls._safe_path(path),
+                    "stdout_tail": cls._tail(
+                        result.stdout if "result" in locals() else "",
+                        limit=2000,
+                    ),
+                },
+            ) from exc
 
     @staticmethod
     def _ensure_output_directory_writable(directory: Path) -> None:
@@ -228,6 +300,8 @@ class VideoService:
         intro_duration: float,
         outro_duration: float,
     ):
+        cls._ensure_media_readable(speech_audio_path, "Speech audio")
+
         command = [
             "ffmpeg",
             "-y",
@@ -259,10 +333,12 @@ class VideoService:
 
         cls._run(command, step="build_final_audio")
 
-        cls._ensure_file_exists(output_path, "Final audio output")
+        cls._ensure_media_readable(output_path, "Final audio output")
 
     @classmethod
     def _get_media_duration(cls, path: Path) -> float:
+        cls._ensure_media_readable(path, "Media duration input")
+
         command = [
             "ffprobe",
             "-v", "error",
@@ -287,7 +363,7 @@ class VideoService:
                 technical_message=f"Invalid ffprobe output: {result.stdout}",
                 step="probe_media_duration",
                 metadata={
-                    "path": str(path),
+                    "path": cls._safe_path(path),
                     "stdout_tail": cls._tail(result.stdout),
                 },
             ) from exc
@@ -364,6 +440,10 @@ class VideoService:
         if executable == "ffprobe":
             return FFprobeExecutionError
 
+        # Handles commands wrapped like: nice -n 10 ionice ... ffmpeg
+        if "ffprobe" in command:
+            return FFprobeExecutionError
+
         return FFmpegExecutionError
 
     @classmethod
@@ -411,7 +491,12 @@ class VideoService:
         if "no such file or directory" in normalized:
             return "media_input_file_missing"
 
-        if "invalid data found when processing input" in normalized:
+        if (
+            "invalid data found when processing input" in normalized
+            or "moov atom not found" in normalized
+            or "header missing" in normalized
+            or "could not find codec parameters" in normalized
+        ):
             return "media_input_file_invalid"
 
         if "permission denied" in normalized:
@@ -440,8 +525,47 @@ class VideoService:
         return "ffmpeg_execution_failed"
 
     @staticmethod
-    def _safe_command(command: list[str]) -> list[str]:
-        return [str(part) for part in command]
+    def _safe_path(path: Path) -> str:
+        path_str = str(path)
+
+        replacements = [
+            "/app/outputs/",
+            "/app/media/",
+            "/tmp/",
+        ]
+
+        for prefix in replacements:
+            if path_str.startswith(prefix):
+                return f"{prefix}<redacted>/{path.name}"
+
+        return path_str
+
+    @classmethod
+    def _safe_command(cls, command: list[str]) -> list[str]:
+        safe_parts: list[str] = []
+
+        for part in command:
+            value = str(part)
+
+            if value.startswith(("http://", "https://")):
+                safe_parts.append("<url>")
+                continue
+
+            lowered = value.lower()
+
+            if any(secret_word in lowered for secret_word in ["token", "secret", "apikey", "api_key", "key="]):
+                safe_parts.append("<redacted>")
+                continue
+
+            path = Path(value)
+
+            if value.startswith(("/app/outputs/", "/app/media/", "/tmp/")):
+                safe_parts.append(cls._safe_path(path))
+                continue
+
+            safe_parts.append(value)
+
+        return safe_parts
 
     @staticmethod
     def _tail(value: str | bytes | None, *, limit: int = 4000) -> str:
