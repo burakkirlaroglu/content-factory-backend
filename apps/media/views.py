@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import CanViewContent
+from apps.accounts.throttles import GenerationRateThrottle
 from apps.content.models import Content
 from apps.media.serializers import ContentMediaAssetSerializer
 from apps.media.services.media_asset_service import MediaAssetService
@@ -12,6 +13,7 @@ from apps.media.services.media_asset_service import MediaAssetService
 
 class ContentMediaAssetAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [GenerationRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 

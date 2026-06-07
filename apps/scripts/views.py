@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import CanGenerateContent, CanViewContent
+from apps.accounts.throttles import ReadRateThrottle
 from apps.content.models import Content
 from apps.scripts.models import ContentEpisodePlan, ContentSection
 from apps.scripts.serializers import (
@@ -17,6 +18,7 @@ from apps.scripts.services.script_data_service import ScriptDataService
 
 class ContentScriptAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -35,6 +37,7 @@ class ContentScriptAPIView(APIView):
 
 class ContentEpisodePlanAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -62,6 +65,7 @@ class ContentEpisodePlanAPIView(APIView):
 
 class ContentSectionsAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -83,6 +87,7 @@ class ContentSectionsAPIView(APIView):
 
 class ContentSectionDetailAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id, section_id):
         section = get_object_or_404(
             ContentSection,

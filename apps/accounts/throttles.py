@@ -19,6 +19,14 @@ class ExpensiveGenerationRateThrottle(UserRateThrottle):
     scope = "expensive_generation"
 
 
+class PipelineActionRateThrottle(UserRateThrottle):
+    scope = "pipeline_action"
+
+
+class MediaDownloadRateThrottle(UserRateThrottle):
+    scope = "media_download"
+
+
 class AdminActionRateThrottle(UserRateThrottle):
     scope = "admin_action"
 

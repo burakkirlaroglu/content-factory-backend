@@ -110,6 +110,20 @@ DATABASES = {
     }
 }
 
+REDIS_CACHE_URL = os.getenv("REDIS_CACHE_URL", default="redis://redis:6379/1")
+KEY_PREFIX = os.getenv("KEY_PREFIX", "content_factory")
+
+CACHES = {
+    "default": {
+        "BACKEND": "django_redis.cache.RedisCache",
+        "LOCATION": REDIS_CACHE_URL,
+        "OPTIONS": {
+            "CLIENT_CLASS": "django_redis.client.DefaultClient",
+        },
+        "KEY_PREFIX": KEY_PREFIX,
+    }
+}
+
 
 # ---------------------------------------------------------------------
 # Django REST Framework
@@ -132,6 +146,8 @@ REST_FRAMEWORK = {
             "THROTTLE_EXPENSIVE_GENERATION",
             "5/hour",
         ),
+        "pipeline_action": os.getenv("THROTTLE_PIPELINE_ACTION", "20/hour"),
+        "media_download": os.getenv("THROTTLE_MEDIA_DOWNLOAD", "30/min"),
         "admin_action": os.getenv("THROTTLE_ADMIN_ACTION", "30/hour"),
         "devtools": os.getenv("THROTTLE_DEVTOOLS", "60/min"),
     },

@@ -1,4 +1,5 @@
 from apps.accounts.permissions import CanViewContent, CanGenerateContent
+from apps.accounts.throttles import ReadRateThrottle, PipelineActionRateThrottle
 from apps.pipelines.models import ContentPipelineEvent
 from apps.pipelines.serializers import ContentPipelineEventSerializer
 from django.shortcuts import get_object_or_404
@@ -15,6 +16,7 @@ from apps.pipelines.tasks import continue_pipeline
 
 class ContentPipelineEventsAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -40,6 +42,7 @@ class ContentPipelineEventsAPIView(APIView):
 
 class ContentPipelineStateAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -58,6 +61,7 @@ class ContentPipelineStateAPIView(APIView):
 
 class ContentPipelineResumeAPIView(APIView):
     permission_classes = [CanGenerateContent]
+    throttle_classes = [PipelineActionRateThrottle]
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -77,6 +81,7 @@ class ContentPipelineResumeAPIView(APIView):
 
 class ContentPipelineApproveAudioAPIView(APIView):
     permission_classes = [CanGenerateContent]
+    throttle_classes = [PipelineActionRateThrottle]
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 
@@ -104,6 +109,7 @@ class ContentPipelineApproveAudioAPIView(APIView):
 
 class ContentPipelineApproveQualityOverrideAPIView(APIView):
     permission_classes = [CanGenerateContent]
+    throttle_classes = [PipelineActionRateThrottle]
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
 

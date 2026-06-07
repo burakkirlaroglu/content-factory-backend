@@ -6,7 +6,7 @@ from apps.accounts.throttles import (
     ExpensiveGenerationRateThrottle,
     GenerationRateThrottle,
     LoginRateThrottle,
-    ReadRateThrottle,
+    ReadRateThrottle, MediaDownloadRateThrottle, PipelineActionRateThrottle,
 )
 
 
@@ -32,3 +32,11 @@ def test_admin_action_rate_throttle_scope():
 
 def test_devtools_rate_throttle_scope():
     assert DevtoolsRateThrottle.scope == "devtools"
+
+
+def test_media_download_rate_throttle_scope():
+    assert MediaDownloadRateThrottle.scope == "media_download"
+
+
+def test_pipeline_action_rate_throttle_scope():
+    assert PipelineActionRateThrottle.scope == "pipeline_action"

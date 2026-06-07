@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import CanViewContent
+from apps.accounts.throttles import ReadRateThrottle
 from apps.content.models import Content
 from apps.publishing.serializers import ContentExportMetadataSerializer
 from apps.publishing.services.export_metadata_service import ExportMetadataService
@@ -12,6 +13,7 @@ from apps.publishing.services.export_metadata_service import ExportMetadataServi
 
 class ContentExportMetadataAPIView(APIView):
     permission_classes = [CanViewContent]
+    throttle_classes = [ReadRateThrottle]
 
     def get(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)

@@ -41,7 +41,7 @@ from apps.scripts.services.script_data_service import ScriptDataService
 from apps.accounts.throttles import (
     ExpensiveGenerationRateThrottle,
     GenerationRateThrottle,
-    ReadRateThrottle,
+    ReadRateThrottle, MediaDownloadRateThrottle, PipelineActionRateThrottle,
 )
 
 
@@ -165,7 +165,7 @@ class ContentPipelineStartAPIView(APIView):
     """
 
     permission_classes = [CanGenerateContent]
-    throttle_classes = [ExpensiveGenerationRateThrottle]
+    throttle_classes = [ExpensiveGenerationRateThrottle, PipelineActionRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -235,7 +235,7 @@ class ManualConversationPipelineStartAPIView(APIView):
     """
 
     permission_classes = [CanGenerateContent]
-    throttle_classes = [GenerationRateThrottle]
+    throttle_classes = [GenerationRateThrottle, PipelineActionRateThrottle]
 
     def post(self, request, content_id):
         content = get_object_or_404(Content, id=content_id)
@@ -286,7 +286,7 @@ class ContentGeneratedMediaDownloadAPIView(APIView):
     """
 
     permission_classes = [CanDownloadGeneratedMedia]
-    throttle_classes = [ReadRateThrottle]
+    throttle_classes = [ReadRateThrottle, MediaDownloadRateThrottle]
 
     ASSET_FIELD_MAP = {
         "audio": "audio_path",
