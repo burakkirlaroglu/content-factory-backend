@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import time
 from pathlib import Path
 
 from django.conf import settings
@@ -26,11 +27,11 @@ logger = logging.getLogger(__name__)
 class VideoService:
     @classmethod
     def render(
-        cls,
-        content,
-        *,
-        speech_audio_path: str | Path,
-        subtitle_path: str | Path,
+            cls,
+            content,
+            *,
+            speech_audio_path: str | Path,
+            subtitle_path: str | Path,
     ):
         speech_audio_path = Path(speech_audio_path)
         subtitle_path = Path(subtitle_path)
@@ -292,15 +293,17 @@ class VideoService:
 
     @classmethod
     def _build_final_audio(
-        cls,
-        intro_music_path: Path,
-        speech_audio_path: Path,
-        outro_music_path: Path,
-        output_path: Path,
-        intro_duration: float,
-        outro_duration: float,
+            cls,
+            intro_music_path: Path,
+            speech_audio_path: Path,
+            outro_music_path: Path,
+            output_path: Path,
+            intro_duration: float,
+            outro_duration: float,
     ):
+        cls._ensure_media_readable(intro_music_path, "Intro music")
         cls._ensure_media_readable(speech_audio_path, "Speech audio")
+        cls._ensure_media_readable(outro_music_path, "Outro music")
 
         command = [
             "ffmpeg",
@@ -331,9 +334,48 @@ class VideoService:
             str(output_path),
         ]
 
-        cls._run(command, step="build_final_audio")
+        max_attempts = 2
 
-        cls._ensure_media_readable(output_path, "Final audio output")
+        for attempt in range(1, max_attempts + 1):
+            try:
+                if output_path.exists():
+                    output_path.unlink()
+
+                cls._run(command, step="build_final_audio")
+                cls._ensure_media_readable(output_path, "Final audio output")
+                return
+
+            except FFmpegExecutionError as exc:
+                error_code = getattr(exc, "error_code", None)
+
+                should_retry = (
+                        attempt < max_attempts
+                        and error_code in {
+                            "media_input_file_invalid",
+                            "media_input_file_missing",
+                            "ffmpeg_execution_failed",
+                        }
+                )
+
+                if not should_retry:
+                    raise
+
+                logger.warning(
+                    (
+                        "Retrying build_final_audio after transient media error. "
+                        "attempt=%s max_attempts=%s error_code=%s output_path=%s"
+                    ),
+                    attempt,
+                    max_attempts,
+                    error_code,
+                    cls._safe_path(output_path),
+                )
+
+                time.sleep(2)
+
+                cls._ensure_media_readable(intro_music_path, "Intro music")
+                cls._ensure_media_readable(speech_audio_path, "Speech audio")
+                cls._ensure_media_readable(outro_music_path, "Outro music")
 
     @classmethod
     def _get_media_duration(cls, path: Path) -> float:
@@ -370,12 +412,12 @@ class VideoService:
 
     @classmethod
     def _run(
-        cls,
-        command: list[str],
-        capture_output: bool = True,
-        text: bool = True,
-        *,
-        step: str = "media_command",
+            cls,
+            command: list[str],
+            capture_output: bool = True,
+            text: bool = True,
+            *,
+            step: str = "media_command",
     ):
         try:
             return subprocess.run(
@@ -492,10 +534,10 @@ class VideoService:
             return "media_input_file_missing"
 
         if (
-            "invalid data found when processing input" in normalized
-            or "moov atom not found" in normalized
-            or "header missing" in normalized
-            or "could not find codec parameters" in normalized
+                "invalid data found when processing input" in normalized
+                or "moov atom not found" in normalized
+                or "header missing" in normalized
+                or "could not find codec parameters" in normalized
         ):
             return "media_input_file_invalid"
 
@@ -503,19 +545,19 @@ class VideoService:
             return "media_permission_denied"
 
         if (
-            "no space left on device" in normalized
-            or "error writing" in normalized
-            or "failed to write" in normalized
-            or "could not write header" in normalized
+                "no space left on device" in normalized
+                or "error writing" in normalized
+                or "failed to write" in normalized
+                or "could not write header" in normalized
         ):
             return "media_output_write_error"
 
         if (
-            "error initializing complex filters" in normalized
-            or "filter_complex" in normalized
-            or "cannot find a matching stream" in normalized
-            or "stream specifier" in normalized
-            or "error while filtering" in normalized
+                "error initializing complex filters" in normalized
+                or "filter_complex" in normalized
+                or "cannot find a matching stream" in normalized
+                or "stream specifier" in normalized
+                or "error while filtering" in normalized
         ):
             return "ffmpeg_filter_error"
 
