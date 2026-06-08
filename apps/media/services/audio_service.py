@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import requests
 from django.conf import settings
@@ -15,27 +16,176 @@ from apps.settings.services import AppSettingService
 
 
 class AudioService:
-    EMOTION_VOICE_SETTINGS = {
-        "curious": {"stability": 0.45, "similarity_boost": 0.75, "speed": 0.86},
-        "explaining": {"stability": 0.60, "similarity_boost": 0.80, "speed": 0.82},
-        "friendly": {"stability": 0.50, "similarity_boost": 0.75, "speed": 0.86},
-        "excited": {"stability": 0.42, "similarity_boost": 0.75, "speed": 0.88},
-        "thoughtful": {"stability": 0.65, "similarity_boost": 0.80, "speed": 0.78},
-        "neutral": {"stability": 0.55, "similarity_boost": 0.75, "speed": 0.84},
-    }
+    """
+    Generates content audio from manual/AI dialogue payload.
+
+    Main goals:
+    - Keep timeline synchronized with generated audio.
+    - Reduce robotic pauses between turns.
+    - Make TTS more podcast-like and less lesson-reader-like.
+    - Preserve the existing media pipeline structure.
+    """
+
+    # Toggle this off if you want 1 dialogue item = 1 exact TTS segment.
+    # When True, only very safe same-speaker short turns are merged.
+    MERGE_CONSECUTIVE_SAME_SPEAKER_TURNS = True
 
     SAMPLE_RATE = 44100
     CHANNELS = 2
 
     SILENT_MIN_SEGMENT_DURATION_SECONDS = 0.8
 
+    # More natural than 0.78-0.88 heavy slow mode.
+    # Still B1-friendly, but less robotic / sleepy.
+    EMOTION_VOICE_SETTINGS = {
+        # Core emotions
+        "neutral": {
+            "stability": 0.50,
+            "similarity_boost": 0.75,
+            "speed": 0.95,
+        },
+        "friendly": {
+            "stability": 0.44,
+            "similarity_boost": 0.75,
+            "speed": 0.97,
+        },
+        "curious": {
+            "stability": 0.42,
+            "similarity_boost": 0.75,
+            "speed": 0.96,
+        },
+        "explaining": {
+            "stability": 0.52,
+            "similarity_boost": 0.78,
+            "speed": 0.94,
+        },
+        "thoughtful": {
+            "stability": 0.58,
+            "similarity_boost": 0.78,
+            "speed": 0.90,
+        },
+        "excited": {
+            "stability": 0.35,
+            "similarity_boost": 0.72,
+            "speed": 1.02,
+        },
+
+        # Common conversation/script emotions
+        "professional": {
+            "stability": 0.55,
+            "similarity_boost": 0.78,
+            "speed": 0.94,
+        },
+        "playful": {
+            "stability": 0.38,
+            "similarity_boost": 0.72,
+            "speed": 1.00,
+        },
+        "warm": {
+            "stability": 0.46,
+            "similarity_boost": 0.76,
+            "speed": 0.96,
+        },
+        "helpful": {
+            "stability": 0.50,
+            "similarity_boost": 0.77,
+            "speed": 0.95,
+        },
+        "clear": {
+            "stability": 0.52,
+            "similarity_boost": 0.78,
+            "speed": 0.95,
+        },
+        "confident": {
+            "stability": 0.48,
+            "similarity_boost": 0.76,
+            "speed": 0.97,
+        },
+        "positive": {
+            "stability": 0.42,
+            "similarity_boost": 0.75,
+            "speed": 0.98,
+        },
+        "engaged": {
+            "stability": 0.43,
+            "similarity_boost": 0.75,
+            "speed": 0.97,
+        },
+        "balanced": {
+            "stability": 0.54,
+            "similarity_boost": 0.78,
+            "speed": 0.94,
+        },
+        "awkward": {
+            "stability": 0.48,
+            "similarity_boost": 0.74,
+            "speed": 0.93,
+        },
+        "slightly_nervous": {
+            "stability": 0.44,
+            "similarity_boost": 0.74,
+            "speed": 0.96,
+        },
+        "summarizing": {
+            "stability": 0.54,
+            "similarity_boost": 0.78,
+            "speed": 0.94,
+        },
+        "transition": {
+            "stability": 0.52,
+            "similarity_boost": 0.76,
+            "speed": 0.95,
+        },
+        "recap": {
+            "stability": 0.54,
+            "similarity_boost": 0.78,
+            "speed": 0.94,
+        },
+        "outro": {
+            "stability": 0.50,
+            "similarity_boost": 0.76,
+            "speed": 0.94,
+        },
+    }
+
     SILENT_WORDS_PER_MINUTE_BY_EMOTION = {
-        "excited": 150,
-        "curious": 142,
-        "friendly": 140,
+        "excited": 155,
+        "playful": 150,
+        "positive": 148,
+        "curious": 145,
+        "friendly": 145,
+        "engaged": 145,
+        "warm": 140,
+        "helpful": 138,
+        "clear": 136,
         "neutral": 135,
-        "explaining": 125,
-        "thoughtful": 118,
+        "professional": 132,
+        "balanced": 130,
+        "explaining": 128,
+        "summarizing": 128,
+        "thoughtful": 122,
+        "awkward": 120,
+        "slightly_nervous": 132,
+        "transition": 132,
+        "recap": 128,
+        "outro": 125,
+    }
+
+    EMOTION_ALIASES = {
+        "explain": "explaining",
+        "explainer": "explaining",
+        "summary": "summarizing",
+        "summarize": "summarizing",
+        "serious": "balanced",
+        "calm": "balanced",
+        "kind": "warm",
+        "encouraging": "warm",
+        "supportive": "warm",
+        "light_laugh": "playful",
+        "funny": "playful",
+        "joke": "playful",
+        "nervous": "slightly_nervous",
+        "uncertain": "slightly_nervous",
     }
 
     @classmethod
@@ -45,6 +195,11 @@ class AudioService:
 
         if not dialogue:
             raise ValueError("Cannot generate audio because dialogue is empty.")
+
+        dialogue = cls._prepare_dialogue_for_tts(dialogue)
+
+        if not dialogue:
+            raise ValueError("Cannot generate audio because prepared dialogue is empty.")
 
         audio_workdir = MediaTempPathService.get_content_workdir(content.id) / "audio"
         segment_dir = audio_workdir / "segments"
@@ -62,19 +217,16 @@ class AudioService:
             if path.exists():
                 path.unlink()
 
-        audio_items = []
-        synced_timeline = []
+        audio_items: list[Path] = []
+        synced_timeline: list[dict[str, Any]] = []
 
         current_time = 0.0
         is_silent_mode = cls._is_silent_mode()
 
         for index, item in enumerate(dialogue, start=1):
-            if not isinstance(item, dict):
-                continue
-
-            speaker = item.get("speaker")
-            text = item.get("text", "")
-            emotion = item.get("emotion", "neutral")
+            speaker = item["speaker"]
+            text = item["text"]
+            emotion = cls._normalize_emotion(item.get("emotion", "neutral"))
 
             pause = cls._calculate_pause(
                 text=text,
@@ -130,6 +282,8 @@ class AudioService:
                     "end": end,
                     "duration": segment_duration,
                     "pause_after_seconds": actual_silence_duration,
+                    "emotion": emotion,
+                    "source_indexes": item.get("source_indexes", [index]),
                 }
             )
 
@@ -155,6 +309,117 @@ class AudioService:
         )
 
         return str(final_audio_path)
+
+    @classmethod
+    def _prepare_dialogue_for_tts(cls, dialogue: list[dict]) -> list[dict]:
+        """
+        Clean dialogue and optionally merge very short same-speaker consecutive turns.
+
+        Why:
+        - Separate TTS calls for tiny continuation turns can sound robotic.
+        - Merging only same-speaker, short, same-emotion turns gives the TTS model
+          a little more context without destroying the conversation structure.
+
+        Safety:
+        - Never merges different speakers.
+        - Never merges long turns.
+        - Never merges role-play answers with different emotion.
+        """
+        prepared: list[dict[str, Any]] = []
+
+        for original_index, item in enumerate(dialogue, start=1):
+            if not isinstance(item, dict):
+                continue
+
+            speaker = item.get("speaker")
+            text = (item.get("text") or "").strip()
+            emotion = cls._normalize_emotion(item.get("emotion", "neutral"))
+            pause = item.get("pause_after_seconds")
+
+            if not speaker or not text:
+                continue
+
+            cleaned_item = {
+                **item,
+                "speaker": speaker,
+                "text": text,
+                "emotion": emotion,
+                "pause_after_seconds": pause,
+                "source_indexes": [original_index],
+            }
+
+            if not cls.MERGE_CONSECUTIVE_SAME_SPEAKER_TURNS:
+                prepared.append(cleaned_item)
+                continue
+
+            if prepared and cls._can_merge_tts_turns(prepared[-1], cleaned_item):
+                previous = prepared[-1]
+                previous["text"] = cls._join_tts_text(
+                    previous["text"],
+                    cleaned_item["text"],
+                )
+                previous["pause_after_seconds"] = cleaned_item["pause_after_seconds"]
+                previous["source_indexes"].extend(cleaned_item["source_indexes"])
+                continue
+
+            prepared.append(cleaned_item)
+
+        return prepared
+
+    @staticmethod
+    def _can_merge_tts_turns(previous: dict, current: dict) -> bool:
+        previous_text = previous.get("text") or ""
+        current_text = current.get("text") or ""
+
+        previous_word_count = len(previous_text.split())
+        current_word_count = len(current_text.split())
+
+        same_speaker = previous.get("speaker") == current.get("speaker")
+        same_emotion = previous.get("emotion") == current.get("emotion")
+
+        if not same_speaker or not same_emotion:
+            return False
+
+        # Keep this conservative.
+        if previous_word_count > 10:
+            return False
+
+        if current_word_count > 18:
+            return False
+
+        # Avoid very long merged blocks.
+        if previous_word_count + current_word_count > 26:
+            return False
+
+        # Avoid merging if previous is clearly an ending / transition.
+        if previous_text.rstrip().endswith(("?", "!", ":")):
+            return False
+
+        return True
+
+    @staticmethod
+    def _join_tts_text(previous_text: str, current_text: str) -> str:
+        previous_text = previous_text.rstrip()
+        current_text = current_text.lstrip()
+
+        if not previous_text:
+            return current_text
+
+        if not current_text:
+            return previous_text
+
+        return f"{previous_text} {current_text}"
+
+    @classmethod
+    def _normalize_emotion(cls, emotion: str | None) -> str:
+        emotion = (emotion or "neutral").strip().lower()
+        emotion = emotion.replace("-", "_").replace(" ", "_")
+        emotion = cls.EMOTION_ALIASES.get(emotion, emotion)
+
+        if emotion not in cls.EMOTION_VOICE_SETTINGS:
+            return "neutral"
+
+        return emotion
 
     @classmethod
     def _is_silent_mode(cls) -> bool:
@@ -204,7 +469,7 @@ class AudioService:
 
     @classmethod
     def _get_voice_settings(cls, emotion: str) -> dict:
-        emotion = (emotion or "neutral").lower()
+        emotion = cls._normalize_emotion(emotion)
         return cls.EMOTION_VOICE_SETTINGS.get(
             emotion,
             cls.EMOTION_VOICE_SETTINGS["neutral"],
@@ -212,30 +477,69 @@ class AudioService:
 
     @staticmethod
     def _calculate_pause(text: str, emotion: str, requested_pause=None) -> float:
-        word_count = len(text.split())
+        """
+        Natural pause policy.
+
+        Old problem:
+        - Too many 0.7-0.8 pauses made the audio feel like separate clips.
+
+        New behavior:
+        - Quick reactions are very short.
+        - Normal turns are 0.20-0.45.
+        - Longer pauses are reserved for transition/recap/outro.
+        """
+        word_count = len((text or "").split())
         emotion = (emotion or "neutral").lower()
 
         try:
-            pause = float(requested_pause) if requested_pause is not None else 0.38
+            requested = float(requested_pause) if requested_pause is not None else None
         except (TypeError, ValueError):
-            pause = 0.38
+            requested = None
 
         if word_count <= 3:
-            pause = min(pause, 0.24)
+            pause = 0.16
         elif word_count <= 7:
-            pause = min(pause, 0.32)
+            pause = 0.22
         elif word_count <= 14:
-            pause = min(pause, 0.42)
+            pause = 0.32
+        elif word_count <= 28:
+            pause = 0.42
         else:
-            pause = min(pause, 0.52)
+            pause = 0.50
 
-        if emotion in ["excited", "curious", "friendly"]:
-            pause *= 0.92
+        # Respect explicit requested pause only as an upper limit for normal turns.
+        # This prevents old JSON values like 0.8 from making every turn slow.
+        if requested is not None:
+            pause = min(requested, pause)
 
-        if emotion in ["thoughtful", "explaining"]:
-            pause *= 1.05
+        if emotion in {
+            "excited",
+            "curious",
+            "friendly",
+            "playful",
+            "positive",
+            "engaged",
+            "warm",
+        }:
+            pause *= 0.90
 
-        return max(0.18, min(pause, 0.58))
+        if emotion in {
+            "thoughtful",
+            "professional",
+            "explaining",
+            "balanced",
+            "summarizing",
+            "clear",
+        }:
+            pause *= 1.03
+
+        if emotion in {"transition", "recap"}:
+            pause = max(pause, 0.62)
+
+        if emotion == "outro":
+            pause = max(pause, 0.80)
+
+        return round(max(0.12, min(pause, 0.85)), 3)
 
     @classmethod
     def _generate_segment_audio(
@@ -309,7 +613,7 @@ class AudioService:
         emotion: str,
     ) -> float:
         word_count = len((text or "").split())
-        emotion = (emotion or "neutral").lower()
+        emotion = cls._normalize_emotion(emotion)
 
         words_per_minute = cls.SILENT_WORDS_PER_MINUTE_BY_EMOTION.get(
             emotion,
