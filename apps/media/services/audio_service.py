@@ -19,15 +19,13 @@ class AudioService:
     """
     Generates content audio from manual/AI dialogue payload.
 
-    Main goals:
+    Goals:
     - Keep timeline synchronized with generated audio.
-    - Reduce robotic pauses between turns.
-    - Make TTS more podcast-like and less lesson-reader-like.
-    - Preserve the existing media pipeline structure.
+    - Avoid robotic long pauses.
+    - Avoid overly fast podcast pacing for B1 learners.
+    - Keep the output natural, clear, and easy to follow.
     """
 
-    # Toggle this off if you want 1 dialogue item = 1 exact TTS segment.
-    # When True, only very safe same-speaker short turns are merged.
     MERGE_CONSECUTIVE_SAME_SPEAKER_TURNS = True
 
     SAMPLE_RATE = 44100
@@ -35,140 +33,139 @@ class AudioService:
 
     SILENT_MIN_SEGMENT_DURATION_SECONDS = 0.8
 
-    # More natural than 0.78-0.88 heavy slow mode.
-    # Still B1-friendly, but less robotic / sleepy.
+    # Balanced Learner Podcast preset:
+    # - More natural than old slow/robotic mode.
+    # - Slower and easier to follow than the first fast-natural preset.
+    # - Good target for B1 English-learning long-form videos.
     EMOTION_VOICE_SETTINGS = {
-        # Core emotions
         "neutral": {
-            "stability": 0.50,
-            "similarity_boost": 0.75,
-            "speed": 0.95,
+            "stability": 0.52,
+            "similarity_boost": 0.76,
+            "speed": 0.92,
         },
         "friendly": {
-            "stability": 0.44,
-            "similarity_boost": 0.75,
-            "speed": 0.97,
-        },
-        "curious": {
-            "stability": 0.42,
-            "similarity_boost": 0.75,
-            "speed": 0.96,
-        },
-        "explaining": {
-            "stability": 0.52,
-            "similarity_boost": 0.78,
-            "speed": 0.94,
-        },
-        "thoughtful": {
-            "stability": 0.58,
-            "similarity_boost": 0.78,
-            "speed": 0.90,
-        },
-        "excited": {
-            "stability": 0.35,
-            "similarity_boost": 0.72,
-            "speed": 1.02,
-        },
-
-        # Common conversation/script emotions
-        "professional": {
-            "stability": 0.55,
-            "similarity_boost": 0.78,
-            "speed": 0.94,
-        },
-        "playful": {
-            "stability": 0.38,
-            "similarity_boost": 0.72,
-            "speed": 1.00,
-        },
-        "warm": {
             "stability": 0.46,
             "similarity_boost": 0.76,
-            "speed": 0.96,
-        },
-        "helpful": {
-            "stability": 0.50,
-            "similarity_boost": 0.77,
-            "speed": 0.95,
-        },
-        "clear": {
-            "stability": 0.52,
-            "similarity_boost": 0.78,
-            "speed": 0.95,
-        },
-        "confident": {
-            "stability": 0.48,
-            "similarity_boost": 0.76,
-            "speed": 0.97,
-        },
-        "positive": {
-            "stability": 0.42,
-            "similarity_boost": 0.75,
-            "speed": 0.98,
-        },
-        "engaged": {
-            "stability": 0.43,
-            "similarity_boost": 0.75,
-            "speed": 0.97,
-        },
-        "balanced": {
-            "stability": 0.54,
-            "similarity_boost": 0.78,
-            "speed": 0.94,
-        },
-        "awkward": {
-            "stability": 0.48,
-            "similarity_boost": 0.74,
             "speed": 0.93,
         },
-        "slightly_nervous": {
+        "curious": {
             "stability": 0.44,
+            "similarity_boost": 0.76,
+            "speed": 0.93,
+        },
+        "explaining": {
+            "stability": 0.55,
+            "similarity_boost": 0.79,
+            "speed": 0.90,
+        },
+        "thoughtful": {
+            "stability": 0.60,
+            "similarity_boost": 0.80,
+            "speed": 0.88,
+        },
+        "excited": {
+            "stability": 0.40,
             "similarity_boost": 0.74,
             "speed": 0.96,
         },
-        "summarizing": {
-            "stability": 0.54,
-            "similarity_boost": 0.78,
-            "speed": 0.94,
+        "professional": {
+            "stability": 0.57,
+            "similarity_boost": 0.79,
+            "speed": 0.90,
         },
-        "transition": {
-            "stability": 0.52,
-            "similarity_boost": 0.76,
+        "playful": {
+            "stability": 0.42,
+            "similarity_boost": 0.74,
             "speed": 0.95,
         },
-        "recap": {
-            "stability": 0.54,
-            "similarity_boost": 0.78,
-            "speed": 0.94,
+        "warm": {
+            "stability": 0.48,
+            "similarity_boost": 0.77,
+            "speed": 0.92,
         },
-        "outro": {
+        "helpful": {
+            "stability": 0.52,
+            "similarity_boost": 0.78,
+            "speed": 0.91,
+        },
+        "clear": {
+            "stability": 0.54,
+            "similarity_boost": 0.79,
+            "speed": 0.91,
+        },
+        "confident": {
             "stability": 0.50,
+            "similarity_boost": 0.77,
+            "speed": 0.93,
+        },
+        "positive": {
+            "stability": 0.45,
             "similarity_boost": 0.76,
             "speed": 0.94,
+        },
+        "engaged": {
+            "stability": 0.46,
+            "similarity_boost": 0.76,
+            "speed": 0.93,
+        },
+        "balanced": {
+            "stability": 0.56,
+            "similarity_boost": 0.79,
+            "speed": 0.90,
+        },
+        "awkward": {
+            "stability": 0.50,
+            "similarity_boost": 0.76,
+            "speed": 0.90,
+        },
+        "slightly_nervous": {
+            "stability": 0.48,
+            "similarity_boost": 0.76,
+            "speed": 0.92,
+        },
+        "summarizing": {
+            "stability": 0.56,
+            "similarity_boost": 0.79,
+            "speed": 0.90,
+        },
+        "transition": {
+            "stability": 0.54,
+            "similarity_boost": 0.78,
+            "speed": 0.91,
+        },
+        "recap": {
+            "stability": 0.56,
+            "similarity_boost": 0.79,
+            "speed": 0.90,
+        },
+        "outro": {
+            "stability": 0.52,
+            "similarity_boost": 0.77,
+            "speed": 0.90,
         },
     }
 
     SILENT_WORDS_PER_MINUTE_BY_EMOTION = {
-        "excited": 155,
-        "playful": 150,
-        "positive": 148,
-        "curious": 145,
-        "friendly": 145,
-        "engaged": 145,
-        "warm": 140,
-        "helpful": 138,
-        "clear": 136,
-        "neutral": 135,
-        "professional": 132,
-        "balanced": 130,
-        "explaining": 128,
-        "summarizing": 128,
-        "thoughtful": 122,
-        "awkward": 120,
-        "slightly_nervous": 132,
-        "transition": 132,
-        "recap": 128,
-        "outro": 125,
+        "excited": 150,
+        "playful": 145,
+        "positive": 142,
+        "curious": 140,
+        "friendly": 140,
+        "engaged": 140,
+        "warm": 136,
+        "helpful": 134,
+        "clear": 132,
+        "neutral": 130,
+        "professional": 126,
+        "balanced": 126,
+        "explaining": 124,
+        "summarizing": 124,
+        "thoughtful": 118,
+        "awkward": 118,
+        "slightly_nervous": 126,
+        "transition": 126,
+        "recap": 124,
+        "outro": 120,
     }
 
     EMOTION_ALIASES = {
@@ -313,17 +310,12 @@ class AudioService:
     @classmethod
     def _prepare_dialogue_for_tts(cls, dialogue: list[dict]) -> list[dict]:
         """
-        Clean dialogue and optionally merge very short same-speaker consecutive turns.
+        Cleans dialogue and optionally merges very short same-speaker turns.
 
-        Why:
-        - Separate TTS calls for tiny continuation turns can sound robotic.
-        - Merging only same-speaker, short, same-emotion turns gives the TTS model
-          a little more context without destroying the conversation structure.
-
-        Safety:
-        - Never merges different speakers.
-        - Never merges long turns.
-        - Never merges role-play answers with different emotion.
+        Important:
+        - Never merge different speakers.
+        - Never merge long explanation blocks.
+        - Keep merge conservative for B1 listener tracking.
         """
         prepared: list[dict[str, Any]] = []
 
@@ -368,6 +360,12 @@ class AudioService:
 
     @staticmethod
     def _can_merge_tts_turns(previous: dict, current: dict) -> bool:
+        """
+        Conservative merge policy.
+
+        Previous version made audio more natural but slightly fast.
+        This version merges only very short continuation turns.
+        """
         previous_text = previous.get("text") or ""
         current_text = current.get("text") or ""
 
@@ -380,18 +378,15 @@ class AudioService:
         if not same_speaker or not same_emotion:
             return False
 
-        # Keep this conservative.
-        if previous_word_count > 10:
+        if previous_word_count > 6:
             return False
 
-        if current_word_count > 18:
+        if current_word_count > 12:
             return False
 
-        # Avoid very long merged blocks.
-        if previous_word_count + current_word_count > 26:
+        if previous_word_count + current_word_count > 16:
             return False
 
-        # Avoid merging if previous is clearly an ending / transition.
         if previous_text.rstrip().endswith(("?", "!", ":")):
             return False
 
@@ -478,15 +473,11 @@ class AudioService:
     @staticmethod
     def _calculate_pause(text: str, emotion: str, requested_pause=None) -> float:
         """
-        Natural pause policy.
+        Balanced learner-podcast pause policy.
 
-        Old problem:
-        - Too many 0.7-0.8 pauses made the audio feel like separate clips.
-
-        New behavior:
-        - Quick reactions are very short.
-        - Normal turns are 0.20-0.45.
-        - Longer pauses are reserved for transition/recap/outro.
+        Goal:
+        - More natural than old 0.7/0.8 default pauses.
+        - Easier to follow than very fast short-reaction pacing.
         """
         word_count = len((text or "").split())
         emotion = (emotion or "neutral").lower()
@@ -497,20 +488,21 @@ class AudioService:
             requested = None
 
         if word_count <= 3:
-            pause = 0.16
-        elif word_count <= 7:
             pause = 0.22
+        elif word_count <= 7:
+            pause = 0.30
         elif word_count <= 14:
-            pause = 0.32
+            pause = 0.40
         elif word_count <= 28:
-            pause = 0.42
-        else:
             pause = 0.50
+        else:
+            pause = 0.58
 
-        # Respect explicit requested pause only as an upper limit for normal turns.
-        # This prevents old JSON values like 0.8 from making every turn slow.
+        # Respect explicit pause only inside a learner-friendly safe range.
+        # This prevents old JSON values like 0.8 from slowing every turn,
+        # but also prevents tiny values from making B1 content hard to follow.
         if requested is not None:
-            pause = min(requested, pause)
+            pause = min(max(requested, pause * 0.75), pause)
 
         if emotion in {
             "excited",
@@ -521,7 +513,7 @@ class AudioService:
             "engaged",
             "warm",
         }:
-            pause *= 0.90
+            pause *= 0.95
 
         if emotion in {
             "thoughtful",
@@ -531,15 +523,15 @@ class AudioService:
             "summarizing",
             "clear",
         }:
-            pause *= 1.03
+            pause *= 1.05
 
         if emotion in {"transition", "recap"}:
-            pause = max(pause, 0.62)
+            pause = max(pause, 0.70)
 
         if emotion == "outro":
-            pause = max(pause, 0.80)
+            pause = max(pause, 0.90)
 
-        return round(max(0.12, min(pause, 0.85)), 3)
+        return round(max(0.20, min(pause, 0.95)), 3)
 
     @classmethod
     def _generate_segment_audio(

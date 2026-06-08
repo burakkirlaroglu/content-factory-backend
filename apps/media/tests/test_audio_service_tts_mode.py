@@ -232,14 +232,14 @@ def test_silent_mode_does_not_call_elevenlabs_api(tmp_path):
     assert_audio_result_path(result, tmp_path, content)
 
 
-def test_calculate_pause_short_reaction_is_short():
+def test_calculate_pause_short_reaction_is_learner_friendly():
     pause = AudioService._calculate_pause(
         text="Exactly.",
         emotion="friendly",
         requested_pause=0.8,
     )
 
-    assert pause < 0.2
+    assert 0.20 <= pause <= 0.24
 
 
 def test_calculate_pause_transition_can_be_longer():
@@ -249,7 +249,7 @@ def test_calculate_pause_transition_can_be_longer():
         requested_pause=0.8,
     )
 
-    assert pause >= 0.62
+    assert pause >= 0.70
 
 
 def test_prepare_dialogue_for_tts_merges_safe_same_speaker_short_turns():
